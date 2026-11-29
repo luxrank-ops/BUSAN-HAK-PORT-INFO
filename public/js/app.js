@@ -3739,7 +3739,7 @@ const HANJIN_ORDER_SEEN_KEY = "hanjinWorkOrderSeenKey";
 const HANJIN_ORDER_SEEN_AT_KEY = "hanjinWorkOrderSeenAtMs";
 const HANJIN_ORDER_UNLOCKED_KEY = "hanjinOrderUnlocked";
 const HANJIN_ORDER_ALERTED_KEY = "hanjinOrderAlertedKey";
-const HANJIN_ORDER_POLL_MS = 5 * 60 * 1000;
+const HANJIN_ORDER_POLL_MS = 2 * 60 * 1000;
 const HANJIN_ORDER_API = "/api/hanjin-work-orders";
 let hanjinOrderMeta = null;
 let hanjinOrderPosts = [];
@@ -3946,7 +3946,7 @@ function renderHanjinOrderList() {
     if (!posts.length) {
         const empty = document.createElement("div");
         empty.className = "hanjin-order-empty";
-        empty.textContent = "아직 수집된 작업 오더가 없습니다. 밴드에 새 글이 올라오면 10분 안에 여기에 표시됩니다.";
+        empty.textContent = "아직 수집된 작업 오더가 없습니다. 밴드에 새 글이 올라오면 5분 안에 여기에 표시됩니다.";
         listEl.appendChild(empty);
         return;
     }
