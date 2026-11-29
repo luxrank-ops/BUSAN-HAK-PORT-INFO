@@ -3950,10 +3950,9 @@ function renderHanjinOrderList() {
         listEl.appendChild(empty);
         return;
     }
-    const seenKey = getHanjinOrderSeenKey();
     posts.forEach((post) => {
         const item = document.createElement("div");
-        item.className = "hanjin-order-item" + (post && post.key && post.key !== seenKey ? "" : "");
+        item.className = "hanjin-order-item";
         const head = document.createElement("div");
         head.className = "hanjin-order-item-head";
         const author = document.createElement("span");
