@@ -24,7 +24,7 @@
 ```
 GET /api/cron/hanjin-work-orders                (CRON_SECRET 또는 관리자 세션 토큰)
    → 밴드 Open API(GET https://openapi.band.us/v2/band/posts) 호출
-   → Firestore settings/hanjin_work_orders 에최근 20건 캐시(본문 1,500자까지)
+   → Firestore hanjin_work_orders/latest 에 최근 20건 캐시(본문 1,500자까지)
 
 GET /api/hanjin-work-orders                     (공개)
    → { configured, status, latestPostKey, latestPostAtMs, postCount, updatedAt }
@@ -37,7 +37,10 @@ GET /api/hanjin-work-orders?view=posts          (관리자 세션 토큰 필요,
 - 크론: `wrangler.jsonc` 의 `*/10 * * * *` → `worker/index.ts` 가 위 엔드포인트로 매핑합니다.
   - Cloudflare Free 플랜은 계정당 크론 5개까지여서, 기존 매시간 선박 스케줄 감시(`5 * * * *`)를
     이 10분 크론에 합쳤습니다. **정각(:00 UTC)** 실행에서는 선박 스케줄 감시도 함께 돕니다.
-- 캐시 문서: `settings/hanjin_work_orders` (서버 Admin SDK 만 씀, 화면은 API 로만 읽음)
+- 캐시 문서: `hanjin_work_orders/latest`
+  - `settings` 가 아닌 별도 컬렉션이라 **Firestore 규칙의 기본 거부**가 적용됩니다.
+    화면(클라이언트 SDK)은 이 문서를 직접 읽을 수 없고 **서버 Admin SDK 만** 읽고 씁니다.
+    → 글 본문은 관리자 인증을 거친 `/api/hanjin-work-orders?view=posts` 로만 나갑니다.
 
 ## 3. 밴드 토큰 등록 (운영자 1회 작업)
 
