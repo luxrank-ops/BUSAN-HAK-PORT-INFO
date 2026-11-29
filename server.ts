@@ -5094,7 +5094,7 @@ app.get('/api/terminal-schedule', async (req, res) => {
 //  운영자 요청 (2026-11-29)
 //   · "학포트 3항업 블럭의 한진 밑에 한진 작업 오더 만들어서 내가 속한 밴드의 글을
 //      실시간 서버크론으로 가져오게 만드는 A안으로 진행"
-//   · 밴드에는 웹훅이 없으므로, 서버(Cloudflare Workers Cron)가 10분마다
+//   · 밴드에는 웹훅이 없으므로, 서버(Cloudflare Workers Cron)가 5분마다
 //     GET https://openapi.band.us/v2/band/posts 를 호출해 새 글을 Firestore 캐시에 모읍니다.
 //
 //  구성
@@ -5201,7 +5201,7 @@ export async function runHanjinWorkOrderSync(options: {
   const accessToken = String(options.accessToken ?? process.env.BAND_ACCESS_TOKEN ?? '').trim();
   const bandKey = String(options.bandKey ?? process.env.BAND_KEY ?? '').trim();
 
-  // 설정이 없으면 아무것도 쓰지 않고 조용히 대기합니다(10분마다 실패 로그·빈 문서를 남기지 않음).
+  // 설정이 없으면 아무것도 쓰지 않고 조용히 대기합니다(5분마다 실패 로그·빈 문서를 남기지 않음).
   if (!accessToken || !bandKey) {
     return {
       ok: true,

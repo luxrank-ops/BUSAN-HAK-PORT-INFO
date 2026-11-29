@@ -33,14 +33,14 @@ function isApiPath(pathname: string): boolean {
 /**
  * Cron Trigger 문자열(UTC) → 호출할 엔드포인트.
  * wrangler.jsonc 의 triggers.crons 와 정확히 같은 문자열이어야 합니다(그대로 전달됨).
- *   10분 크론(아래 HANJIN_ORDER_CRON): 네이버 밴드 '한진 작업 오더' 글 수집 +
+ *   5분 크론(아래 HANJIN_ORDER_CRON): 네이버 밴드 '한진 작업 오더' 글 수집 +
  *                  정각(:00 UTC)에는 매시간 선박 스케줄 변경 감시까지 함께 실행합니다.
  *                  (Cloudflare Free 플랜은 계정당 Cron Trigger 5개까지라
- *                   기존 매시간 크론을 10분 크론으로 합쳤습니다 — 2026-11-29)
+ *                   기존 매시간 크론을 5분 크론으로 합쳤습니다 — 2026-11-29)
  */
-const HANJIN_ORDER_CRON = '*/10 * * * *';
+const HANJIN_ORDER_CRON = '*/5 * * * *';
 const CRON_TASKS: Record<string, string> = {
-  '*/10 * * * *': '/api/cron/hanjin-work-orders',
+  '*/5 * * * *': '/api/cron/hanjin-work-orders',
   '0 3 * * *': '/api/cron/daily-cleanup',
   '0 0 * * SUN': '/api/cron/weekly-backup',
   '0 19 * * *': '/api/cron/daily-inspection',
@@ -97,7 +97,7 @@ export default {
       console.warn(`[CRON] 알 수 없는 스케줄: ${controller.cron}`);
       return;
     }
-    // 10분 크론의 정각(:00 UTC) 실행에서는 기존 매시간 선박 스케줄 감시도 함께 돌립니다.
+    // 5분 크론의 정각(:00 UTC) 실행에서는 기존 매시간 선박 스케줄 감시도 함께 돌립니다.
     if (controller.cron === HANJIN_ORDER_CRON) {
       const scheduledMs = Number(controller.scheduledTime) || Date.now();
       if (new Date(scheduledMs).getUTCMinutes() === 0) {
