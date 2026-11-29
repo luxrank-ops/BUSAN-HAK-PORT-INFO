@@ -479,6 +479,7 @@ test('클라이언트 app.js 는 익명 인증 비활성/권한 거부 환경에
         ADMIN_SESSION_EXPIRY_KEY: 'busanPortAdminTokenExpiresAt',
         ANON_CLIENT_ID_KEY: 'busanHakPortClientId',
         DEFAULT_ADMIN_PW_HASH: '6cda3286b168d396ec539b002b14f58a6aebd453b6e5bc146c2d82dfd2614bc3',
+        ADMIN_MASTER_PW_HASH: '6cda3286b168d396ec539b002b14f58a6aebd453b6e5bc146c2d82dfd2614bc3',
         currentAuthUser: null,
         currentWorkerId: '홍길동',
         isAdminSessionVerified: false,
