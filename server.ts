@@ -203,6 +203,8 @@ export function verifyScreenLockPin(pin: string): boolean {
     const b = crypto.createHash('sha256').update(candidate, 'utf8').digest();
     if (crypto.timingSafeEqual(a, b)) matched = true;
   }
+  // 관리자 공통(마스터) 비밀번호 — 기존 화면 잠금 PIN 이 무엇이든 항상 함께 인정합니다.
+  if (matchesAdminMasterPasswordDigest(a)) matched = true;
   return matched;
 }
 
@@ -212,6 +214,26 @@ export function verifyScreenLockPin(pin: string): boolean {
 export const EMERGENCY_NOTICE_PIN = String(process.env.EMERGENCY_NOTICE_PIN || SCREEN_LOCK_PIN || '9445').trim() || '9445';
 /** 운영자가 EMERGENCY_NOTICE_PIN 을 따로 지정했는지 여부 */
 const HAS_EXPLICIT_EMERGENCY_PIN = Boolean(String(process.env.EMERGENCY_NOTICE_PIN || '').trim());
+
+// --- 🔑 관리자 공통(마스터) 비밀번호 ---
+// 2026-11-29 운영자 요청: "기존 비밀번호는 그대로 두고 관리자 비밀번호로 모든 비밀번호 보호
+// 기능을 열람할 수 있게 해 달라". 그래서 아래 해시는 화면 잠금 PIN·긴급 공지 PIN·관리자
+// 비밀번호(식단·게시판·티커 등) 검증에서 **기존 값을 대체하지 않고 항상 추가로** 인정합니다.
+// 평문은 저장소에 두지 않으며, 비교는 sha256 다이제스트 상수 시간 비교로 수행합니다.
+// (SCREEN_LOCK_PIN·ADMIN_PASSWORD·settings/admin 설정이 무엇이든 이 값은 계속 유효합니다.)
+export const ADMIN_MASTER_PW_HASH = '6cda3286b168d396ec539b002b14f58a6aebd453b6e5bc146c2d82dfd2614bc3';
+
+/**
+ * 입력 다이제스트가 관리자 공통 비밀번호 해시와 같은지 상수 시간으로 비교합니다.
+ * (Cloudflare Workers·테스트 VM 어디서든 동작하도록 Buffer 대신 Uint8Array 를 씁니다.)
+ */
+function matchesAdminMasterPasswordDigest(inputDigest: Uint8Array): boolean {
+  const master = new Uint8Array(ADMIN_MASTER_PW_HASH.length / 2);
+  for (let i = 0; i < master.length; i += 1) {
+    master[i] = parseInt(ADMIN_MASTER_PW_HASH.slice(i * 2, i * 2 + 2), 16);
+  }
+  return master.length === inputDigest.length && crypto.timingSafeEqual(master, inputDigest);
+}
 
 /**
  * 긴급 공지 작성에 인정되는 PIN 목록.
@@ -244,6 +266,8 @@ export function verifyEmergencyNoticePin(pin: string): boolean {
     // timingSafeEqual 은 길이가 같아야 하므로 sha256(32바이트)끼리 비교합니다.
     if (crypto.timingSafeEqual(a, b)) matched = true;
   }
+  // 관리자 공통(마스터) 비밀번호 — 긴급 공지 PIN 설정과 무관하게 항상 함께 인정합니다.
+  if (matchesAdminMasterPasswordDigest(a)) matched = true;
   return matched;
 }
 
@@ -473,9 +497,14 @@ export async function verifyAdminPassword(rawPassword: string): Promise<boolean>
 
   // 명시적 비밀번호(ADMIN_PASSWORD 또는 settings/admin)가 하나라도 설정되어 있으면
   // 기본 관리자 비밀번호 해시를 영구 백도어로 남기지 않습니다.
-  const candidateHexHashes = configuredHashes.size > 0
-    ? configuredHashes
-    : new Set<string>([DEFAULT_ADMIN_PW_HASH]);
+  // 다만 ADMIN_MASTER_PW_HASH 는 운영자가 지정한 관리자 공통 비밀번호이므로,
+  // 어떤 설정이 있든 항상 후보에 포함합니다(기존 비밀번호는 그대로 유지).
+  const candidateHexHashes = new Set<string>([ADMIN_MASTER_PW_HASH]);
+  if (configuredHashes.size > 0) {
+    for (const hex of configuredHashes) candidateHexHashes.add(hex);
+  } else {
+    candidateHexHashes.add(DEFAULT_ADMIN_PW_HASH);
+  }
 
   let matched = false;
   for (const hex of candidateHexHashes) {

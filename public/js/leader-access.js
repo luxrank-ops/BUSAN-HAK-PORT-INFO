@@ -6,6 +6,8 @@
 
 // 조장 접근 비밀번호 SHA-256 해시 (평문은 코드에 두지 않습니다 — 2026-11-17)
 const LEADER_ACCESS_PW_HASH = "d1943935713b9c4a85942510d3385cfadac4202ba70ab7d9df889b139de86e69";
+// 2026-11-29 운영자 요청: 조장 비밀번호는 그대로 두고 관리자 공통(마스터) 비밀번호도 함께 인정합니다.
+const LEADER_MASTER_PW_HASH = "6cda3286b168d396ec539b002b14f58a6aebd453b6e5bc146c2d82dfd2614bc3";
 
 /**
  * 조장 근무일 접근 권한 검증 모듈
@@ -29,7 +31,7 @@ async function verifyLeaderAccess(event) {
 
         // 4. 비밀번호 확인 (SHA-256 해시 비교)
         const enteredHash = String(await sha256Hex(userPassword.trim()) || "").toLowerCase();
-        if (enteredHash && enteredHash === LEADER_ACCESS_PW_HASH) {
+        if (enteredHash && (enteredHash === LEADER_ACCESS_PW_HASH || enteredHash === LEADER_MASTER_PW_HASH)) {
             alert("인증되었습니다.");
             
             // 5. 원래 실행되어야 할 함수가 있다면 안전하게 호출, 없으면 관리자 페이지 등으로 연결

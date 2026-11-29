@@ -171,6 +171,15 @@ const ADMIN_EMAIL_WHITELIST = [
 // 관리자·식단 업로드 비밀번호 SHA-256 해시 상수 (평문은 코드에 두지 않음)
 // 2026-11-17: 현장 요청으로 식단 업로드(전체 터미널) 비밀번호를 9363 으로 변경 — 구 0346 해시는 더 이상 기본값이 아닙니다.
 const DEFAULT_ADMIN_PW_HASH = "d1943935713b9c4a85942510d3385cfadac4202ba70ab7d9df889b139de86e69";
+// 2026-11-29 운영자 요청: 기존 비밀번호(관리자·식단 9363, 조장, 화면 잠금 PIN 등)는 그대로 두고,
+// 관리자 공통(마스터) 비밀번호를 모든 비밀번호 보호 기능에서 추가로 인정합니다(평문은 코드에 두지 않음).
+const ADMIN_MASTER_PW_HASH = "6cda3286b168d396ec539b002b14f58a6aebd453b6e5bc146c2d82dfd2614bc3";
+/** 관리자 세션 없이 입력한 비밀번호 해시가 관리자 비밀번호(기본 또는 공통)인지 확인합니다. */
+function isAcceptedAdminPasswordHash(hex) {
+    const value = String(hex || "").trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(value)) return false;
+    return value === String(DEFAULT_ADMIN_PW_HASH).toLowerCase() || value === ADMIN_MASTER_PW_HASH;
+}
 // 2026-11-23 workers.dev 전환 — 정적 호스팅(GitHub Pages 등)에서 호출할 운영 API 주소.
 // 기존 vercel.app 은 2026-12-20 종료되므로 새 주소를 기본값으로 둡니다.
 const FALLBACK_PRODUCTION_API_ORIGIN = "https://busan-hak-port-info.luxrank.workers.dev";
@@ -622,7 +631,7 @@ async function verifyAdmin(forcePrompt = false) {
         // Firestore 규칙에 의해 settings/admin 읽기가 차단된 경우 targetHash(SHA-256)로 검증
     }
 
-    if (inputHash === targetHash) {
+    if (inputHash === targetHash || inputHash === ADMIN_MASTER_PW_HASH) {
         isAdminSessionVerified = true;
         try { sessionStorage.setItem("busanPortAdminVerified", "1"); } catch (e) {}
         return true;
@@ -2589,15 +2598,19 @@ async function verifyScreenLockPin(pin) {
         // 네트워크 오류·정적 호스팅 환경 → 아래 폴백으로 진행
     }
 
-    // 2순위 — 빌드 시 주입된 해시와 비교 (scripts/build-obfuscate.mjs 가 주입)
+    // 2순위 — 관리자 공통(마스터) 비밀번호 또는 빌드가 주입한 해시와 비교 (scripts/build-obfuscate.mjs 가 주입)
+    let digest = "";
+    try {
+        digest = String(await sha256Hex(value) || "").toLowerCase();
+    } catch (e) { }
+    if (digest && digest === ADMIN_MASTER_PW_HASH) {
+        return { ok: true, token: "local", expiresAt: Date.now() + SCREEN_UNLOCK_TTL_MS };
+    }
     const candidates = getScreenLockHashCandidates();
     if (candidates.length > 0) {
-        try {
-            const digest = String(await sha256Hex(value) || "").toLowerCase();
-            if (digest && candidates.includes(digest)) {
-                return { ok: true, token: "local", expiresAt: Date.now() + SCREEN_UNLOCK_TTL_MS };
-            }
-        } catch (e) { }
+        if (digest && candidates.includes(digest)) {
+            return { ok: true, token: "local", expiresAt: Date.now() + SCREEN_UNLOCK_TTL_MS };
+        }
         return { ok: false, reason: rateLimited ? "rate_limited" : "invalid_pin" };
     }
 
@@ -8667,8 +8680,8 @@ async function addPost() {
     }
 }
 function resetBoardForm() { document.getElementById('inputNick').value = ''; document.getElementById('inputTitle').value = ''; document.getElementById('inputPw').value = ''; document.getElementById('inputContent').value = ''; const fEl = document.getElementById('boardFileInput'); if(fEl) fEl.value = ''; updateBoardSelectedFilesInfo(null, 0); document.getElementById('boardForm').classList.add('hidden'); const btnEl = document.querySelector('#boardForm .bg-submit'); if(btnEl) { btnEl.innerText = "등록"; btnEl.disabled = false; } const cancelBtn = document.getElementById('boardCancelBtn'); if(cancelBtn) cancelBtn.style.display = "none"; currentEditPostId = null; currentEditPostFileUrl = null; currentEditPostFileName = null; currentEditPostFileType = null; currentEditPostAttachments = null; currentEditPostImageUrls = null; }
-async function tryEditPost(id, savedPw, nick, title, content, e) { if (e) e.stopPropagation(); const postObj = (allPostsData || []).find(p => p.id === id); const finalPw = postObj ? (postObj.password || '') : savedPw; const finalNick = postObj ? (postObj.nick || '익명') : nick; const finalTitle = postObj ? (postObj.title || '') : title; const finalContent = postObj ? (postObj.content || '') : content; const inputPw = prompt("게시글 비밀번호를 입력하세요 (작성자 또는 관리자):"); if (inputPw === null) return; const isAuthor = await verifyPasswordMatch(inputPw, finalPw); const inputHash = await sha256Hex(inputPw); const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH); if (isAuthor || isAdmin) { currentEditPostId = id; currentEditPostFileUrl = postObj ? (postObj.fileUrl || postObj.imageUrl || null) : null; currentEditPostFileName = postObj ? (postObj.fileName || (postObj.imageUrl ? '첨부 이미지' : null)) : null; currentEditPostFileType = postObj ? (postObj.fileType || (postObj.imageUrl ? 'image/jpeg' : '')) : ''; currentEditPostAttachments = postObj && Array.isArray(postObj.attachments) ? postObj.attachments : (currentEditPostFileUrl ? [{ url: currentEditPostFileUrl, name: currentEditPostFileName || '첨부파일', type: currentEditPostFileType, isImage: Boolean(postObj?.imageUrl || (currentEditPostFileType || '').startsWith('image/')) }] : null); currentEditPostImageUrls = postObj && Array.isArray(postObj.imageUrls) ? postObj.imageUrls : (postObj?.imageUrl ? [postObj.imageUrl] : null); document.getElementById('inputNick').value = finalNick; document.getElementById('inputPw').value = isAuthor ? inputPw.trim() : (finalPw || inputPw.trim()); document.getElementById('inputTitle').value = finalTitle; document.getElementById('inputContent').value = finalContent; const fEl = document.getElementById('boardFileInput'); if(fEl) fEl.value = ''; updateBoardSelectedFilesInfo(null, currentEditPostAttachments ? currentEditPostAttachments.length : 0); document.getElementById('boardForm').classList.remove('hidden'); document.querySelector('#boardForm .bg-submit').innerText = "수정 완료"; const cancelBtn = document.getElementById('boardCancelBtn'); if(cancelBtn) cancelBtn.style.display = "block"; document.getElementById('boardForm').scrollIntoView({behavior: 'smooth', block: 'center'}); showToast("수정 모드로 전환되었습니다."); } else alert("⚠️ 비밀번호가 일치하지 않습니다."); }
-async function deletePost(id,pw,e){ if (e) e.stopPropagation(); const postObj = (allPostsData || []).find(p => p.id === id); const finalPw = postObj ? (postObj.password || '') : pw; const inputPw = prompt("게시글 비밀번호를 입력하세요 (작성자 또는 관리자):"); if (inputPw === null) return; const isAuthor = await verifyPasswordMatch(inputPw, finalPw); const inputHash = await sha256Hex(inputPw); const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH); if(isAuthor || isAdmin) { if(!confirm("이 게시글을 삭제하시겠습니까?")) return; db.collection("posts").doc(id).update(softDeletePayload()).then(() => showToast("게시글이 삭제되었습니다.")).catch(err => alert("삭제 실패: " + err.message)); } else { alert("⚠️ 비밀번호가 일치하지 않습니다."); } } 
+async function tryEditPost(id, savedPw, nick, title, content, e) { if (e) e.stopPropagation(); const postObj = (allPostsData || []).find(p => p.id === id); const finalPw = postObj ? (postObj.password || '') : savedPw; const finalNick = postObj ? (postObj.nick || '익명') : nick; const finalTitle = postObj ? (postObj.title || '') : title; const finalContent = postObj ? (postObj.content || '') : content; const inputPw = prompt("게시글 비밀번호를 입력하세요 (작성자 또는 관리자):"); if (inputPw === null) return; const isAuthor = await verifyPasswordMatch(inputPw, finalPw); const inputHash = await sha256Hex(inputPw); const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash); if (isAuthor || isAdmin) { currentEditPostId = id; currentEditPostFileUrl = postObj ? (postObj.fileUrl || postObj.imageUrl || null) : null; currentEditPostFileName = postObj ? (postObj.fileName || (postObj.imageUrl ? '첨부 이미지' : null)) : null; currentEditPostFileType = postObj ? (postObj.fileType || (postObj.imageUrl ? 'image/jpeg' : '')) : ''; currentEditPostAttachments = postObj && Array.isArray(postObj.attachments) ? postObj.attachments : (currentEditPostFileUrl ? [{ url: currentEditPostFileUrl, name: currentEditPostFileName || '첨부파일', type: currentEditPostFileType, isImage: Boolean(postObj?.imageUrl || (currentEditPostFileType || '').startsWith('image/')) }] : null); currentEditPostImageUrls = postObj && Array.isArray(postObj.imageUrls) ? postObj.imageUrls : (postObj?.imageUrl ? [postObj.imageUrl] : null); document.getElementById('inputNick').value = finalNick; document.getElementById('inputPw').value = isAuthor ? inputPw.trim() : (finalPw || inputPw.trim()); document.getElementById('inputTitle').value = finalTitle; document.getElementById('inputContent').value = finalContent; const fEl = document.getElementById('boardFileInput'); if(fEl) fEl.value = ''; updateBoardSelectedFilesInfo(null, currentEditPostAttachments ? currentEditPostAttachments.length : 0); document.getElementById('boardForm').classList.remove('hidden'); document.querySelector('#boardForm .bg-submit').innerText = "수정 완료"; const cancelBtn = document.getElementById('boardCancelBtn'); if(cancelBtn) cancelBtn.style.display = "block"; document.getElementById('boardForm').scrollIntoView({behavior: 'smooth', block: 'center'}); showToast("수정 모드로 전환되었습니다."); } else alert("⚠️ 비밀번호가 일치하지 않습니다."); }
+async function deletePost(id,pw,e){ if (e) e.stopPropagation(); const postObj = (allPostsData || []).find(p => p.id === id); const finalPw = postObj ? (postObj.password || '') : pw; const inputPw = prompt("게시글 비밀번호를 입력하세요 (작성자 또는 관리자):"); if (inputPw === null) return; const isAuthor = await verifyPasswordMatch(inputPw, finalPw); const inputHash = await sha256Hex(inputPw); const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash); if(isAuthor || isAdmin) { if(!confirm("이 게시글을 삭제하시겠습니까?")) return; db.collection("posts").doc(id).update(softDeletePayload()).then(() => showToast("게시글이 삭제되었습니다.")).catch(err => alert("삭제 실패: " + err.message)); } else { alert("⚠️ 비밀번호가 일치하지 않습니다."); } } 
 let boardCommentsById = {};
 let editingBoardComment = null;
 
@@ -8787,7 +8800,7 @@ async function verifyBoardCommentPassword(comment) {
     if (enteredPassword === null) return false;
     if (await verifyPasswordMatch(enteredPassword, comment.password)) return true;
     const enteredHash = await sha256Hex(enteredPassword);
-    if (isAdminSessionVerified || enteredHash === DEFAULT_ADMIN_PW_HASH) return true;
+    if (isAdminSessionVerified || isAcceptedAdminPasswordHash(enteredHash)) return true;
     alert("⚠️ 비밀번호가 일치하지 않습니다.");
     return false;
 }
@@ -9604,7 +9617,7 @@ async function tryEditShip(id, name, feat, savedPw) {
     if (!inputPw) return;
     const isAuthor = await verifyPasswordMatch(inputPw, finalPw);
     const inputHash = await sha256Hex(inputPw);
-    const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH);
+    const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash);
     if (isAuthor || isAdmin) {
         startEditShip(id, finalName, finalFeat, isAuthor ? inputPw.trim() : (finalPw || inputPw.trim()));
     } else {
@@ -9989,7 +10002,7 @@ async function startEditArchive(id, e) {
     if (inputPw === null) return;
     const isAuthor = savedPw ? (await verifyPasswordMatch(inputPw, savedPw)) : false;
     const inputHash = await sha256Hex(inputPw);
-    const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH);
+    const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash);
     if (!isAuthor && !isAdmin) {
         alert("⚠️ 비밀번호가 일치하지 않습니다.");
         return;
@@ -10074,7 +10087,7 @@ async function deleteShip(id,e){
     if (inputPw === null) return;
     const isAuthor = savedPw ? (await verifyPasswordMatch(inputPw, savedPw)) : false;
     const inputHash = await sha256Hex(inputPw);
-    const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH);
+    const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash);
     if (isAuthor || isAdmin) {
         if (!confirm("이 선박 정보를 삭제하시겠습니까?")) return;
         db.collection("ships").doc(id).update(softDeletePayload()).then(() => showToast("선박 정보가 삭제되었습니다.")).catch(err => alert("삭제 실패: " + err.message));
@@ -10090,7 +10103,7 @@ async function delArchive(id,e){
     if (inputPw === null) return;
     const isAuthor = savedPw ? (await verifyPasswordMatch(inputPw, savedPw)) : false;
     const inputHash = await sha256Hex(inputPw);
-    const isAdmin = isAdminSessionVerified || (inputHash === DEFAULT_ADMIN_PW_HASH);
+    const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash);
     if (isAuthor || isAdmin) {
         if (!confirm("이 자료를 삭제하시겠습니까?")) return;
         const delReq = hasServerBackedAdminAccess()
@@ -10385,7 +10398,7 @@ async function verifyShipCommentPassword(comment) {
     if (enteredPassword === null) return false;
     if (await verifyPasswordMatch(enteredPassword, comment.password)) return true;
     const enteredHash = await sha256Hex(enteredPassword);
-    if (isAdminSessionVerified || enteredHash === DEFAULT_ADMIN_PW_HASH) return true;
+    if (isAdminSessionVerified || isAcceptedAdminPasswordHash(enteredHash)) return true;
     alert("비밀번호가 일치하지 않습니다.");
     return false;
 }
@@ -11511,10 +11524,11 @@ async function verifyEmergencyNoticePin(pin) {
     return { ok: false, reason: rateLimited ? "rate_limited" : "no_verifier" };
 }
 
-/** 빌드가 주입한 긴급 공지 PIN 해시 후보 목록 (중복·빈 값 제거) */
+/** 긴급 공지 PIN 해시 후보 목록 — 관리자 공통(마스터) + 빌드가 주입한 해시 (중복·빈 값 제거) */
 function getEmergencyPinHashCandidates() {
     if (typeof window === "undefined") return [];
     const raw = [
+        ADMIN_MASTER_PW_HASH,
         window.__EMERGENCY_PIN_SHA256__,
         window.__SCREEN_LOCK_SHA256__,
         window.__EMERGENCY_DEFAULT_PIN_SHA256__

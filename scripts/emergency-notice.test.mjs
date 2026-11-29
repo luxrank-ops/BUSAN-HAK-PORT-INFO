@@ -187,6 +187,7 @@ function loadEmergencyPinVerifier(env) {
         .slice(start, fnEnd)
         .replace(/^export\s+/gm, '')
         .replace(/\(pin: string\): boolean/g, '(pin)')
+        .replace(/\(inputDigest: Uint8Array\): boolean/g, '(inputDigest)')
         .replace(/\(\): string\[\]/g, '()')
         .replace(/new Set<string>\(\)/g, 'new Set()');
     const screenPin = String(env.SCREEN_LOCK_PIN || '9445');
