@@ -206,7 +206,7 @@ test('크론: 밴드 토큰·밴드 키가 없으면 죽지 않고 설정 대기
 
 test('크론: 밴드 글을 받아 Firestore 캐시에 저장하고 새 글 수를 계산한다', async () => {
     const db = createMockDb({
-        'settings/hanjin_work_orders': {
+        'hanjin_work_orders/latest': {
             configured: true,
             status: 'ok',
             posts: [{ key: 'old1', content: '어제 오더', createdAtMs: 500 }],
@@ -232,7 +232,7 @@ test('크론: 밴드 글을 받아 Firestore 캐시에 저장하고 새 글 수�
     assert.equal(result.postCount, 2);
     assert.equal(result.newPosts, 1, '이전 캐시에 없던 글만 새 글로 셉니다');
 
-    const saved = db.docs.get('settings/hanjin_work_orders');
+    const saved = db.docs.get('hanjin_work_orders/latest');
     assert.equal(saved.configured, true);
     assert.equal(saved.latestPostKey, 'new2');
     assert.equal(saved.posts.length, 2);
@@ -244,7 +244,7 @@ test('크론: 밴드 글을 받아 Firestore 캐시에 저장하고 새 글 수�
 
 test('크론: 밴드 응답이 오류면 상태만 기록하고 기존 글은 보존한다', async () => {
     const db = createMockDb({
-        'settings/hanjin_work_orders': {
+        'hanjin_work_orders/latest': {
             configured: true,
             status: 'ok',
             posts: [{ key: 'keep1', content: '지난 오더', createdAtMs: 100 }],
@@ -260,7 +260,7 @@ test('크론: 밴드 응답이 오류면 상태만 기록하고 기존 글은 �
     });
     assert.equal(result.ok, false);
     assert.equal(result.status, 'error');
-    const saved = db.docs.get('settings/hanjin_work_orders');
+    const saved = db.docs.get('hanjin_work_orders/latest');
     assert.equal(saved.status, 'error');
     assert.match(String(saved.lastError), /1003/);
     assert.equal(saved.posts.length, 1, '수집 실패 시 기존 글을 지우면 안 됩니다');
@@ -306,6 +306,15 @@ test('Cloudflare 10분 크론과 worker 매핑이 등록되어 있다', () => {
     assert.match(wrangler, /"crons":\s*\["\*\/10 \* \* \* \*"/, '10분 크론이 wrangler.jsonc 에 없습니다');
     assert.match(workerTs, /'\*\/10 \* \* \* \*':\s*'\/api\/cron\/hanjin-work-orders'/, 'worker 가 10분 크론을 한진 수집으로 매핑해야 합니다');
     assert.match(workerTs, /'\*\/10 \* \* \* \*':\s*'\/api\/cron\/hanjin-work-orders'[\s\S]*schedule-watch/, '정각 실행에서는 기존 선박 스케줄 감시도 함께 돌려야 합니다');
+});
+
+test('캐시 문서는 클라이언트가 직접 읽을 수 없는 컬렉션에 둔다(settings 아님)', () => {
+    const serverTs = readAppFile('server.ts');
+    assert.match(serverTs, /const HANJIN_ORDER_COLLECTION = 'hanjin_work_orders'/, '별도 컬렉션을 써야 기본 거부 규칙이 적용됩니다');
+    assert.match(serverTs, /const HANJIN_ORDER_DOC = 'latest'/);
+    assert.doesNotMatch(serverTs, /collection\('settings'\)\.doc\(HANJIN_ORDER_DOC\)/, 'settings/{id} 는 로그인한 사용자가 SDK 로 읽을 수 있습니다');
+    // 화면 코드는 Firestore 를 직접 읽지 않고 API 로만 가져와야 합니다.
+    assert.ok(!/collection\(["']hanjin_work_orders["']\)/.test(appJs), '화면이 캐시 컬렉션을 직접 읽으면 잠금이 무의미해집니다');
 });
 
 test('밴드 토큰은 저장소에 평문으로 남기지 않는다', () => {

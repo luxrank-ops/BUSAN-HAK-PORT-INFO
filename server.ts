@@ -5099,7 +5099,7 @@ app.get('/api/terminal-schedule', async (req, res) => {
 //
 //  구성
 //   1) GET /api/cron/hanjin-work-orders   (CRON_SECRET 또는 관리자 세션 토큰)
-//      → 밴드 글 수집 → settings/hanjin_work_orders 캐시 갱신
+//      → 밴드 글 수집 → hanjin_work_orders/latest 캐시 갱신
 //   2) GET /api/hanjin-work-orders        (공개) : 최신 글 키·건수·수집 시각만(본문 제외)
 //      → 블럭의 NEW 표시·반짝임 판단용. 본문은 내려주지 않습니다.
 //   3) GET /api/hanjin-work-orders?view=posts (관리자 세션 토큰 필요) : 본문 목록
@@ -5109,7 +5109,12 @@ app.get('/api/terminal-schedule', async (req, res) => {
 //   · BAND_KEY          : 연동할 밴드 ID
 //   두 값이 아직 없어도 크론·앱은 죽지 않고 '설정 대기' 상태로 조용히 동작합니다.
 // ============================================================================
-const HANJIN_ORDER_DOC = 'hanjin_work_orders';
+// 캐시 위치는 settings 가 아니라 별도 컬렉션입니다.
+//   Firestore 규칙의 기본 거부(match /{document=**} allow false)가 적용되어
+//   화면(클라이언트 SDK)은 이 문서를 직접 읽을 수 없고, 서버 Admin SDK 만 읽고 씁니다.
+//   → 스크립트로 우회하지 않는 한 글 본문은 관리자 인증을 거친 API 로만 나갑니다.
+const HANJIN_ORDER_COLLECTION = 'hanjin_work_orders';
+const HANJIN_ORDER_DOC = 'latest';
 const HANJIN_ORDER_MAX_POSTS = 20;
 const HANJIN_ORDER_CONTENT_LIMIT = 1500;
 const HANJIN_ORDER_META_TTL_MS = 60 * 1000;
@@ -5181,7 +5186,7 @@ type HanjinSyncResult = {
 };
 
 /**
- * 밴드 글 수집 → settings/hanjin_work_orders 캐시 갱신.
+ * 밴드 글 수집 → hanjin_work_orders/latest 캐시 갱신.
  * fetch·firestore 를 주입할 수 있어 테스트에서 실제 네트워크·DB 없이 검증합니다.
  */
 export async function runHanjinWorkOrderSync(options: {
@@ -5213,7 +5218,7 @@ export async function runHanjinWorkOrderSync(options: {
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const docRef = firestore.collection('settings').doc(HANJIN_ORDER_DOC);
+  const docRef = firestore.collection(HANJIN_ORDER_COLLECTION).doc(HANJIN_ORDER_DOC);
   const previous = await docRef.get().catch(() => null);
   const previousData = previous && previous.exists ? (previous.data() || {}) : {};
   const previousLatestKey = String(previousData.latestPostKey || '');
@@ -5281,7 +5286,7 @@ async function readHanjinWorkOrderDoc(useCache = true): Promise<Record<string, a
   const firestore = resolveServerFirestore();
   if (!firestore) return null;
   try {
-    const snap = await firestore.collection('settings').doc(HANJIN_ORDER_DOC).get();
+    const snap = await firestore.collection(HANJIN_ORDER_COLLECTION).doc(HANJIN_ORDER_DOC).get();
     const data = snap && snap.exists ? (snap.data() || {}) : null;
     hanjinOrderMetaCache = { at: Date.now(), data };
     return data;
