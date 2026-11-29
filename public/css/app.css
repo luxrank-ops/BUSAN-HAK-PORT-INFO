@@ -5144,3 +5144,167 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     .rain-float { animation: none; }
     .rain-float-close { transition: none; }
 }
+
+/* ================================================================
+   📋 한진 작업 오더 (2026-11-29)
+   - 3항업 한진 영역: 식단 · 셔틀 시간표를 같은 줄 2열로 축소 배치
+   - 그 아래: 관리자 비밀번호로 잠긴 '한진 작업 오더' 블럭
+   - 새 글: 블럭 반짝임(pulse/glow) + NEW 배지 + 별도 알림 창
+   - 개인별 확인: 이 기기(localStorage)에서만 새 글 표시를 끔
+   ================================================================ */
+
+/* [1] 식단 · 셔틀 시간표 2열 배치 ---------------------------------- */
+/* .terminal-actions > div { display: contents } (S24 최적화) 규칙을 이 래퍼에서만 되돌립니다. */
+.terminal-body .terminal-actions > .hanjin-quick-pair,
+.hanjin-quick-pair {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: var(--sp-6) !important;
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
+}
+.hanjin-quick-pair > .terminal-btn,
+.hanjin-quick-pair > .terminal-btn.terminal-btn,
+.terminal-body .terminal-actions .hanjin-quick-pair > .terminal-btn {
+    grid-column: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    min-height: 42px !important;
+    padding: var(--sp-8) var(--sp-4) !important;
+    font-size: clamp(0.72rem, 3vw, 0.9rem) !important;
+    line-height: 1.18 !important;
+    letter-spacing: -0.4px !important;
+    white-space: normal !important;
+    word-break: keep-all !important;
+    overflow: hidden;
+}
+/* S24 규칙이 식단 버튼을 전폭(1 / -1)으로 만드는 것을 2열 안에서만 해제합니다. */
+.hanjin-quick-pair .terminal-btn.hjnc-meal-button,
+.hanjin-quick-pair > .hjnc-meal-button {
+    grid-column: auto !important;
+}
+.terminal-body .terminal-actions .hanjin-quick-pair .terminal-btn.hanjin-bus-button {
+    background: linear-gradient(135deg, var(--orange-50), var(--orange-200)) !important;
+    border: 1px solid var(--amber-600) !important;
+    color: var(--orange-800) !important;
+    font-weight: var(--fw-black) !important;
+}
+.terminal-block.active-block .hanjin-quick-pair .terminal-btn { border-width: 2px !important; }
+
+/* [2] 한진 작업 오더 블럭 ----------------------------------------- */
+/* S24 최적화의 `.terminal-actions > div { display: contents }` 를 이 래퍼에서만 되돌립니다. */
+.terminal-body .terminal-actions > .hanjin-order-wrap,
+.hanjin-order-wrap { display: block !important; grid-column: 1 / -1 !important; width: 100% !important; }
+.hanjin-order-block {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    padding: var(--sp-10) var(--sp-12);
+    border-radius: var(--radius-xl);
+    border: 2px solid var(--blue-700);
+    background: linear-gradient(135deg, var(--blue-50), var(--blue-100) 55%, var(--blue-200));
+    box-shadow: 0 2px 6px rgba(29, 78, 216, 0.18);
+    cursor: pointer;
+    touch-action: manipulation;
+    overflow: hidden;
+}
+.hanjin-order-head { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; }
+.hanjin-order-title {
+    font-size: clamp(0.88rem, 3.6vw, 1.02rem);
+    font-weight: var(--fw-black);
+    color: var(--blue-900);
+    letter-spacing: -0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.hanjin-order-new {
+    flex-shrink: 0;
+    background: var(--red-600);
+    color: var(--n-000);
+    font-size: var(--fs-2);
+    font-weight: var(--fw-black);
+    padding: var(--sp-2) var(--sp-7);
+    border-radius: var(--radius-pill);
+    letter-spacing: 0.4px;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25);
+    animation: blink 1s infinite;
+}
+.hanjin-order-lock {
+    margin-left: auto;
+    flex-shrink: 0;
+    background: rgba(30, 58, 138, 0.1);
+    border: 1px solid rgba(30, 58, 138, 0.35);
+    color: var(--blue-900);
+    font-size: var(--fs-3);
+    font-weight: var(--fw-black);
+    padding: var(--sp-2) var(--sp-7);
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+}
+.hanjin-order-block.is-unlocked .hanjin-order-lock { background: var(--emerald-50); border-color: var(--emerald-600); color: var(--emerald-700); }
+.hanjin-order-summary {
+    font-size: clamp(0.7rem, 2.9vw, 0.8rem);
+    font-weight: var(--fw-bold);
+    color: var(--blue-800);
+    line-height: var(--lh-7);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+/* 새 글: 시인성 좋게 반짝임(pulse) + 테두리 빛(glow) */
+.hanjin-order-block.is-new {
+    animation: hanjinOrderPulse 1.5s ease-in-out infinite;
+    border-color: var(--red-600);
+    background: linear-gradient(135deg, var(--red-50), var(--red-100) 55%, var(--red-300));
+}
+.hanjin-order-block.is-new .hanjin-order-title,
+.hanjin-order-block.is-new .hanjin-order-summary { color: var(--red-600); }
+.hanjin-order-block.is-new .hanjin-order-lock { background: var(--red-50); border-color: var(--red-500); color: var(--red-600); }
+@keyframes hanjinOrderPulse {
+    0%, 100% { box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25); transform: scale(1); filter: brightness(1); }
+    50% { box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.18), 0 0 18px rgba(239, 68, 68, 0.75); transform: scale(1.012); filter: brightness(1.06); }
+}
+
+/* [3] 열람 모달 ---------------------------------------------------- */
+.hanjin-order-modal-content { max-width: 560px; width: 100%; }
+.hanjin-order-modal-title { margin: 0 0 var(--sp-8); text-align: center; color: var(--primary); font-weight: var(--fw-black); }
+.hanjin-order-modal-status { margin: 0 0 var(--sp-10); text-align: center; font-size: var(--fs-7); font-weight: var(--fw-bold); color: var(--text-sub); word-break: keep-all; }
+.hanjin-order-lock-pane { display: flex; flex-direction: column; gap: var(--sp-8); }
+.hanjin-order-lock-desc { margin: 0; text-align: center; font-size: var(--fs-7); font-weight: var(--fw-bold); color: var(--text-main); line-height: var(--lh-9); word-break: keep-all; }
+.hanjin-order-lock-desc small { font-size: var(--fs-5); font-weight: var(--fw-bold); color: var(--text-sub); }
+.hanjin-order-unlock-btn, .hanjin-order-ack-btn { width: 100%; margin: 0; }
+.hanjin-order-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin-bottom: var(--sp-8); }
+.hanjin-order-list-count { font-size: var(--fs-6); font-weight: var(--fw-black); color: var(--primary); }
+.hanjin-order-list { display: flex; flex-direction: column; gap: var(--sp-8); max-height: 52vh; max-height: 52dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.hanjin-order-item { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-9) var(--sp-10); background: var(--card-bg); }
+.hanjin-order-item-head { display: flex; align-items: center; gap: var(--sp-6); margin-bottom: var(--sp-4); font-size: var(--fs-4); font-weight: var(--fw-extrabold); color: var(--text-sub); }
+.hanjin-order-item-author { color: var(--primary); font-weight: var(--fw-black); }
+.hanjin-order-item-time { margin-left: auto; white-space: nowrap; }
+.hanjin-order-item-body { margin: 0; font-size: var(--fs-7); font-weight: var(--fw-bold); color: var(--text-main); line-height: var(--lh-9); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+.hanjin-order-item-link { display: inline-block; margin-top: var(--sp-5); font-size: var(--fs-5); font-weight: var(--fw-extrabold); color: var(--blue-700); text-decoration: none; }
+.hanjin-order-empty { padding: var(--sp-14) var(--sp-8); text-align: center; font-size: var(--fs-7); font-weight: var(--fw-bold); color: var(--text-sub); word-break: keep-all; }
+.hanjin-order-modal-foot { display: flex; align-items: center; gap: var(--sp-8); margin-top: var(--sp-10); }
+.hanjin-order-synced { flex: 1 1 auto; min-width: 0; font-size: var(--fs-3); font-weight: var(--fw-bold); color: var(--text-sub); word-break: keep-all; }
+.hanjin-order-close-btn { width: auto; flex-shrink: 0; margin: 0; }
+
+/* [4] 새 글 알림 창 ------------------------------------------------ */
+.hanjin-order-alert-content { max-width: 340px; width: 100%; text-align: center; animation: hanjinOrderAlertIn 0.28s ease-out; }
+.hanjin-order-alert-icon { font-size: clamp(2rem, 9vw, 2.4rem); line-height: var(--lh-1); animation: hanjinOrderBell 1.2s ease-in-out infinite; }
+.hanjin-order-alert-title { margin: var(--sp-6) 0 var(--sp-6); font-size: var(--fs-11); font-weight: var(--fw-black); color: var(--red-600); }
+.hanjin-order-alert-text { margin: 0 0 var(--sp-14); font-size: var(--fs-8); font-weight: var(--fw-bold); color: var(--text-main); line-height: var(--lh-9); word-break: keep-all; }
+.hanjin-order-alert-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-8); }
+.hanjin-order-alert-actions .action-btn { margin: 0; width: 100%; }
+@keyframes hanjinOrderAlertIn { from { opacity: 0; transform: translateY(14px) scale(0.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes hanjinOrderBell { 0%, 70%, 100% { transform: rotate(0deg); } 75% { transform: rotate(-14deg); } 85% { transform: rotate(12deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .hanjin-order-block.is-new,
+    .hanjin-order-new,
+    .hanjin-order-alert-icon { animation: none; }
+}
+@media screen and (max-width: 360px) {
+    .hanjin-quick-pair > .terminal-btn { font-size: var(--fs-3) !important; padding: var(--sp-8) var(--sp-2) !important; }
+    .hanjin-order-title { font-size: var(--fs-7); }
+}

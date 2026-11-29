@@ -37,9 +37,9 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.101">
+    <link rel="stylesheet" href="./css/app.css?v=2027.102">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.101"></script></head>
+<script src="./js/notifications.js?v=2027.102"></script></head>
 <body data-app-view="legacy">
 <header>
     <div class="today-visitor-badge-slot" aria-hidden="true"></div>
@@ -792,11 +792,21 @@
                         <div style="grid-column: 1 / -1; margin-top: 5px;">
                             <button onclick="openAllBayPlan()" class="terminal-btn" style="width: 100%; margin: 0; background: linear-gradient(135deg, #fdf2f8, #fbcfe8); border: 2px solid #db2777; color: #be185d; font-weight: bold;">🌸 ALL BAY PLAN </button>
                         </div>
-                        <div style="grid-column: 1 / -1; margin-top: 5px;">
+                        <!-- 2026-11-29 운영자 요청: 식단·셔틀 시간표를 같은 줄에 나란히(2열) 배치하고,
+                             그 아래에 '한진 작업 오더' 블럭을 새로 둡니다. (hanjin-quick-pair / hanjin-order-block) -->
+                        <div class="hanjin-quick-pair" style="grid-column: 1 / -1; margin-top: 5px;">
                             <button onclick="openHjncMealModal()" class="terminal-btn hjnc-meal-button">✨ 한진 식단 ✨</button>
+                            <button type="button" class="terminal-btn hanjin-bus-button" onclick="openBusSchedule('hjnc')">🚌 셔틀버스 시간표</button>
                         </div>
-                        <div style="grid-column: 1 / -1; margin-top: 5px;">
-                            <button type="button" class="terminal-btn" style="grid-column: 1 / -1; width: 100%; margin: 0; background: #f39c12; border: 2px solid #d97706; color: #ffffff; font-weight: 900;" onclick="openBusSchedule('hjnc')">🚌 셔틀버스 시간표</button>
+                        <div class="hanjin-order-wrap" style="grid-column: 1 / -1; margin-top: 6px;">
+                            <div id="hanjinOrderBlock" class="hanjin-order-block" role="button" tabindex="0" onclick="openHanjinWorkOrder()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openHanjinWorkOrder();}">
+                                <div class="hanjin-order-head">
+                                    <span class="hanjin-order-title">📋 한진 작업 오더</span>
+                                    <span id="hanjinOrderNewBadge" class="hanjin-order-new hidden">NEW</span>
+                                    <span id="hanjinOrderLockChip" class="hanjin-order-lock">🔒 비번</span>
+                                </div>
+                                <div id="hanjinOrderSummary" class="hanjin-order-summary">관리자 비밀번호로 열람할 수 있습니다.</div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1958,6 +1968,39 @@
 
 <div id="imageModal" class="modal-overlay" onclick="closeImageModal()"><div class="modal-content" onclick="event.stopPropagation()"><h3 id="modalImageTitle" class="hidden" style="margin:0 0 12px; text-align:center; color:var(--primary); font-weight:900;">🚌 부산신항만(PNC) 셔틀버스 시간표</h3><p id="modalImageStatus" class="hidden" style="text-align:center; color:var(--text-sub); font-weight:700;"></p><img id="modalImage" class="modal-img" alt="확대 이미지"><input id="pncBusFileInput" type="file" accept="image/*" class="hidden" onchange="uploadPncBusImage(this)"><button id="pncBusAdminBtn" type="button" class="action-btn hidden" style="margin-top:12px;" onclick="requestPncBusUpload()">🔒 관리자 시간표 이미지 변경</button><button class="action-btn bg-cancel" onclick="closeImageModal()">닫기</button></div></div>
 <div id="hjncMealModal" class="modal-overlay" style="display:none;" onclick="closeHjncMealModal()"><div class="modal-content" onclick="event.stopPropagation()" style="max-width:560px;"><h3 id="hjncMealTitle" style="margin:0 0 14px; text-align:center; color:var(--primary); font-weight:900;">🍱 한진 식단</h3><p id="hjncMealStatus" style="text-align:center; color:var(--text-sub); font-weight:700;">식단 이미지를 불러오는 중...</p><img id="hjncMealImage" alt="터미널 식단표" style="display:none; width:100%; max-height:65vh; object-fit:contain; border-radius:8px; background:#f1f5f9;"><div style="margin-top:12px; padding:10px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--card-bg);"><p id="hjncMealFileName" style="margin:0 0 8px; font-size:0.86rem; font-weight:800; color:var(--text-sub); word-break:break-all;">선택한 파일이 없습니다. '찾기'로 사진을 고르세요.</p><div style="display:flex; gap:8px;"><button id="hjncMealPickBtn" type="button" class="action-btn bg-calc" style="flex:1; width:auto; margin:0;" onclick="pickHjncMealFile()">📂 찾기</button><button id="hjncMealUploadBtn" type="button" class="action-btn bg-submit" style="flex:1; width:auto; margin:0; opacity:0.6;" onclick="submitHjncMealUpload()" disabled>⬆️ 업로드</button></div></div><input id="hjncMealFileInput" type="file" accept="image/*" style="display:none;" onchange="handleHjncMealFileSelected(this)"><button class="action-btn bg-cancel" style="margin-top:8px;" onclick="closeHjncMealModal()">닫기</button></div></div>
+<!-- 📋 한진 작업 오더 — 관리자 비밀번호 잠금 · 새 글 알림 창 · 개인별 확인 해제 (2026-11-29) -->
+<div id="hanjinOrderModal" class="modal-overlay" style="display:none;" onclick="closeHanjinWorkOrder()"><div class="modal-content hanjin-order-modal-content" onclick="event.stopPropagation()">
+    <h3 class="hanjin-order-modal-title">📋 한진 작업 오더</h3>
+    <p id="hanjinOrderModalStatus" class="hanjin-order-modal-status">불러오는 중...</p>
+    <div id="hanjinOrderLockPane" class="hanjin-order-lock-pane">
+        <p class="hanjin-order-lock-desc">🔒 관리자 비밀번호를 입력하면 최신 작업 오더를 볼 수 있습니다.<br><small>기존 관리자 비밀번호 또는 공통 비밀번호</small></p>
+        <input id="hanjinOrderPasswordInput" type="password" inputmode="numeric" autocomplete="off" class="input-field" placeholder="관리자 비밀번호" aria-label="관리자 비밀번호" onkeydown="if(event.key==='Enter'){event.preventDefault();unlockHanjinWorkOrder();}">
+        <button id="hanjinOrderUnlockBtn" type="button" class="action-btn bg-submit hanjin-order-unlock-btn" onclick="unlockHanjinWorkOrder()">열람하기</button>
+    </div>
+    <div id="hanjinOrderListPane" class="hanjin-order-list-pane hidden">
+        <div class="hanjin-order-list-head">
+            <span id="hanjinOrderListCount" class="hanjin-order-list-count">0건</span>
+            <button type="button" class="mini-btn is-accent" onclick="loadHanjinWorkOrders(true)">↻ 새로고침</button>
+        </div>
+        <div id="hanjinOrderList" class="hanjin-order-list"></div>
+        <button id="hanjinOrderAckBtn" type="button" class="action-btn bg-submit hanjin-order-ack-btn" onclick="markHanjinOrdersSeen(true)">✅ 확인 완료 (이 기기에서 새 글 표시 끄기)</button>
+    </div>
+    <div class="hanjin-order-modal-foot">
+        <span id="hanjinOrderSyncedAt" class="hanjin-order-synced"></span>
+        <button type="button" class="action-btn bg-cancel hanjin-order-close-btn" onclick="closeHanjinWorkOrder()">닫기</button>
+    </div>
+</div></div>
+
+<div id="hanjinOrderAlert" class="modal-overlay" style="display:none;" onclick="dismissHanjinOrderAlert()"><div class="modal-content hanjin-order-alert-content" onclick="event.stopPropagation()">
+    <div class="hanjin-order-alert-icon">🔔</div>
+    <h3 class="hanjin-order-alert-title">한진 작업 오더 새 글</h3>
+    <p id="hanjinOrderAlertText" class="hanjin-order-alert-text">새 작업 오더가 도착했습니다.</p>
+    <div class="hanjin-order-alert-actions">
+        <button type="button" class="action-btn bg-submit" onclick="dismissHanjinOrderAlert()">확인</button>
+        <button type="button" class="action-btn bg-calc" onclick="openHanjinWorkOrder()">작업 오더 보기</button>
+    </div>
+</div></div>
+
 <div id="privacyModal" class="modal-overlay" onclick="document.getElementById('privacyModal').style.display='none'"><div class="modal-content"><h3 style="font-weight:900;">🛡️ 개인정보 처리방침</h3><p style="font-weight:600;">본 사이트는 구글 애드센스 광고를 게재하며 쿠키를 사용합니다.</p><button class="action-btn" onclick="document.getElementById('privacyModal').style.display='none'">닫기</button></div></div>
 <div id="tickerManageModal" class="modal-overlay" onclick="document.getElementById('tickerManageModal').style.display='none'"><div class="modal-content" onclick="event.stopPropagation()"><h3 style="margin-top:0; font-weight:900;">⚙️ 알림글 수정/삭제</h3><div id="tickerListContainer"></div><button class="action-btn bg-cancel" onclick="document.getElementById('tickerManageModal').style.display='none'" style="margin-top:10px;">닫기</button></div></div>
 <div id="loginModal" class="modal-overlay" style="display:none;" onclick="closeLoginModal()"><div class="modal-content" onclick="event.stopPropagation()"><h3 style="font-weight:900;">🔐 근무일지 로그인/가입</h3><p style="font-weight:600;">닉네임과 비밀번호를 입력하세요.</p><input type="text" id="loginNick" class="input-field" placeholder="닉네임 (ID)"><input type="password" id="loginPw" class="input-field" placeholder="비밀번호"><button id="confirmLoginBtn" class="action-btn" onclick="confirmLoginAndSave(event)">확인 및 저장</button><button class="action-btn bg-cancel" onclick="closeLoginModal()">취소</button></div></div>
@@ -2250,20 +2293,20 @@
     </div>
 </div>
 
-<script src="./js/app.js?v=2027.101"></script>
-<script src="./js/roster-engine.js?v=2027.101"></script>
+<script src="./js/app.js?v=2027.102"></script>
+<script src="./js/roster-engine.js?v=2027.102"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.101"></script>
+<script src="./js/leader-access.js?v=2027.102"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.101"></script>
+<script src="./js/ships-board.js?v=2027.102"></script>
 
-<script src="./js/tab-views.js?v=2027.101"></script>
-<script src="./js/terminal-as.js?v=2027.101"></script>
-<script src="./js/want-board.js?v=2027.101"></script>
-<script src="./js/domain-migration.js?v=2027.101"></script>
-<script src="./js/rain-float.js?v=2027.101"></script>
+<script src="./js/tab-views.js?v=2027.102"></script>
+<script src="./js/terminal-as.js?v=2027.102"></script>
+<script src="./js/want-board.js?v=2027.102"></script>
+<script src="./js/domain-migration.js?v=2027.102"></script>
+<script src="./js/rain-float.js?v=2027.102"></script>
 </body>
 </html>
 

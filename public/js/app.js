@@ -3727,6 +3727,371 @@ async function loadHjncMealImage() {
         console.error("터미널 식단 불러오기 오류:", error);
     }
 }
+/* ── 📋 한진 작업 오더 (네이버 밴드 서버 크론 수집 · 관리자 비번 잠금) ──
+   · 블럭: 3항업 한진 영역의 식단·셔틀 시간표 아래.
+   · 잠금: 열람 시 관리자 비밀번호(기존 관리자 비번 + 공통 마스터)를 서버(/api/auth-session)로 확인합니다.
+   · 새 글: 서버 크론이 밴드 글을 모아 캐시하면, 이 기기에서 아직 확인하지 않은 글이 있을 때
+           블럭이 반짝이고(NEW 배지) 별도 알림 창이 뜹니다.
+   · 개인 확인: '확인'을 누르면 이 기기의 localStorage 에 마지막으로 확인한 글 키를 저장해
+                그 기기에서만 반짝임·알림이 사라집니다. (다른 사람 기기에는 영향 없음)
+   · 밴드 토큰(BAND_ACCESS_TOKEN·BAND_KEY)이 아직 없으면 블럭은 '연동 준비 중' 상태로 조용히 대기합니다. */
+const HANJIN_ORDER_SEEN_KEY = "hanjinWorkOrderSeenKey";
+const HANJIN_ORDER_SEEN_AT_KEY = "hanjinWorkOrderSeenAtMs";
+const HANJIN_ORDER_UNLOCKED_KEY = "hanjinOrderUnlocked";
+const HANJIN_ORDER_ALERTED_KEY = "hanjinOrderAlertedKey";
+const HANJIN_ORDER_POLL_MS = 5 * 60 * 1000;
+const HANJIN_ORDER_API = "/api/hanjin-work-orders";
+let hanjinOrderMeta = null;
+let hanjinOrderPosts = [];
+let hanjinOrderPollTimer = null;
+let hanjinOrderUnlocked = false;
+
+function getHanjinOrderSeenKey() {
+    try { return String(localStorage.getItem(HANJIN_ORDER_SEEN_KEY) || ""); } catch (e) { return ""; }
+}
+function setHanjinOrderSeenKey(key) {
+    try {
+        if (key) localStorage.setItem(HANJIN_ORDER_SEEN_KEY, String(key));
+        else localStorage.removeItem(HANJIN_ORDER_SEEN_KEY);
+    } catch (e) { }
+}
+function getHanjinOrderSeenAtMs() {
+    try { return Number(localStorage.getItem(HANJIN_ORDER_SEEN_AT_KEY) || 0) || 0; } catch (e) { return 0; }
+}
+function setHanjinOrderSeenAtMs(ms) {
+    try {
+        if (ms) localStorage.setItem(HANJIN_ORDER_SEEN_AT_KEY, String(ms));
+        else localStorage.removeItem(HANJIN_ORDER_SEEN_AT_KEY);
+    } catch (e) { }
+}
+function isHanjinOrderNew() {
+    const latest = hanjinOrderMeta && hanjinOrderMeta.latestPostKey ? String(hanjinOrderMeta.latestPostKey) : "";
+    if (!latest) return false;
+    return latest !== getHanjinOrderSeenKey();
+}
+function formatHanjinOrderTime(ms) {
+    const value = Number(ms) || 0;
+    if (!value) return "";
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    const datePart = sameDay ? "오늘" : `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return `${datePart} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+/**
+ * 새 글 개수 — 이 기기가 마지막으로 확인한 시각(hanjinWorkOrderSeenAtMs) 이후 글만 셉니다.
+ * 아직 확인 이력이 없으면 정확히 셀 수 없으므로 null 을 돌려주고 문구에서 건수를 생략합니다.
+ */
+function hanjinOrderNewCount() {
+    const seenAt = Number(getHanjinOrderSeenAtMs()) || 0;
+    if (!seenAt || !Array.isArray(hanjinOrderPosts) || !hanjinOrderPosts.length) return null;
+    const count = hanjinOrderPosts.filter((p) => Number(p && p.createdAtMs) > seenAt).length;
+    return count > 0 ? count : null;
+}
+function renderHanjinOrderBlock() {
+    const block = document.getElementById("hanjinOrderBlock");
+    if (!block) return;
+    const badge = document.getElementById("hanjinOrderNewBadge");
+    const lockChip = document.getElementById("hanjinOrderLockChip");
+    const summary = document.getElementById("hanjinOrderSummary");
+    const meta = hanjinOrderMeta || {};
+    const isNew = isHanjinOrderNew();
+    block.classList.toggle("is-new", isNew);
+    block.classList.toggle("is-unlocked", hanjinOrderUnlocked);
+    if (badge) badge.classList.toggle("hidden", !isNew);
+    if (lockChip) lockChip.textContent = hanjinOrderUnlocked ? "🔓 열람 중" : "🔒 비번";
+    if (!summary) return;
+    const lastAt = formatHanjinOrderTime(meta.latestPostAtMs);
+    if (meta.status === "waiting_for_band_credentials" || (meta.configured === false && meta.status !== "error")) {
+        summary.textContent = "밴드 연동 준비 중입니다. (관리자가 밴드 토큰을 등록하면 자동으로 채워집니다)";
+        return;
+    }
+    if (meta.status === "error") {
+        summary.textContent = `밴드 글을 불러오지 못했습니다.${lastAt ? ` (마지막 수집 ${lastAt})` : ""}`;
+        return;
+    }
+    if (!meta.latestPostKey) {
+        summary.textContent = meta.configured ? "아직 등록된 작업 오더가 없습니다." : "밴드 글을 불러오는 중...";
+        return;
+    }
+    if (isNew) {
+        const count = hanjinOrderNewCount();
+        summary.textContent = `🔔 새 작업 오더${count ? ` ${count}건` : ""}${lastAt ? ` · ${lastAt}` : ""}`;
+    } else if (hanjinOrderUnlocked) {
+        summary.textContent = `최근 작업 오더 ${lastAt || ""}${meta.postCount ? ` · ${meta.postCount}건 보관` : ""}`.trim();
+    } else {
+        summary.textContent = `최근 작업 오더 ${lastAt || ""} · 비밀번호로 열람`.trim();
+    }
+}
+function applyHanjinOrderMeta(meta) {
+    if (!meta || typeof meta !== "object") return;
+    hanjinOrderMeta = meta;
+    renderHanjinOrderBlock();
+    maybeShowHanjinOrderAlert();
+}
+async function fetchHanjinOrderMeta() {
+    try {
+        const res = await fetchPortApiJson(HANJIN_ORDER_API, { headers: { "Accept": "application/json" } });
+        if (res && res.data && res.data.ok) {
+            applyHanjinOrderMeta(res.data);
+            return res.data;
+        }
+    } catch (e) {
+        console.warn("한진 작업 오더 상태 조회 실패(무시):", e && e.message);
+    }
+    return null;
+}
+function maybeShowHanjinOrderAlert() {
+    if (!isHanjinOrderNew()) return;
+    const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
+    if (!latest) return;
+    let alerted = "";
+    try { alerted = String(sessionStorage.getItem(HANJIN_ORDER_ALERTED_KEY) || ""); } catch (e) { }
+    if (alerted === latest) return;
+    const modal = document.getElementById("hanjinOrderAlert");
+    if (!modal) return;
+    // 다른 모달(긴급 공지·식단·화면 잠금 등)이 떠 있으면 방해하지 않고 다음 기회에 띄웁니다.
+    const busy = ["hjncMealModal", "imageModal", "workLogPinModal", "emergencyPinModal", "hanjinOrderModal"].some((id) => {
+        const el = document.getElementById(id);
+        return el && el.style.display === "flex";
+    });
+    if (busy) return;
+    const text = document.getElementById("hanjinOrderAlertText");
+    if (text) {
+        const count = hanjinOrderNewCount();
+        const lastAt = formatHanjinOrderTime((hanjinOrderMeta || {}).latestPostAtMs);
+        text.textContent = `새 작업 오더${count ? ` ${count}건이` : "가"} 도착했습니다.${lastAt ? ` (${lastAt})` : ""}`;
+    }
+    try { sessionStorage.setItem(HANJIN_ORDER_ALERTED_KEY, latest); } catch (e) { }
+    modal.style.display = "flex";
+}
+function dismissHanjinOrderAlert(markSeen = true) {
+    const modal = document.getElementById("hanjinOrderAlert");
+    if (modal) modal.style.display = "none";
+    if (markSeen) markHanjinOrdersSeen(false);
+}
+function markHanjinOrdersSeen(fromButton = false) {
+    const latest = hanjinOrderMeta && hanjinOrderMeta.latestPostKey ? String(hanjinOrderMeta.latestPostKey) : "";
+    if (latest) {
+        setHanjinOrderSeenKey(latest);
+        setHanjinOrderSeenAtMs(Number((hanjinOrderMeta || {}).latestPostAtMs) || Date.now());
+    }
+    renderHanjinOrderBlock();
+    renderHanjinOrderList();
+    if (fromButton) showToast("✅ 새 작업 오더 표시를 이 기기에서 끕니다.");
+}
+function getHanjinOrderAdminToken() {
+    try { return getStoredAdminSessionToken(); } catch (e) { return ""; }
+}
+async function loadHanjinWorkOrders(showToastOnError = false) {
+    const token = getHanjinOrderAdminToken();
+    const statusEl = document.getElementById("hanjinOrderModalStatus");
+    if (!token) {
+        hanjinOrderUnlocked = false;
+        if (statusEl) statusEl.textContent = "관리자 비밀번호를 입력해 주세요.";
+        return false;
+    }
+    if (statusEl) statusEl.textContent = "작업 오더를 불러오는 중...";
+    try {
+        const res = await fetchPortApiJson(`${HANJIN_ORDER_API}?view=posts`, {
+            headers: { "Accept": "application/json", "Authorization": `Bearer ${token}` }
+        });
+        if (res && res.status === 401) {
+            hanjinOrderUnlocked = false;
+            try { sessionStorage.setItem(HANJIN_ORDER_UNLOCKED_KEY, "0"); } catch (e) { }
+            if (statusEl) statusEl.textContent = "인증이 만료되었습니다. 비밀번호를 다시 입력해 주세요.";
+            showHanjinOrderPane(false);
+            return false;
+        }
+        if (res && res.data && res.data.ok) {
+            hanjinOrderUnlocked = true;
+            try { sessionStorage.setItem(HANJIN_ORDER_UNLOCKED_KEY, "1"); } catch (e) { }
+            hanjinOrderPosts = Array.isArray(res.data.posts) ? res.data.posts : [];
+            applyHanjinOrderMeta(res.data);
+            showHanjinOrderPane(true);
+            renderHanjinOrderList();
+            // 열람했으므로 이 기기 기준 '확인'으로 기록합니다.
+            markHanjinOrdersSeen(false);
+            if (statusEl) statusEl.textContent = "";
+            const syncedEl = document.getElementById("hanjinOrderSyncedAt");
+            if (syncedEl) {
+                const syncedAt = formatHanjinOrderTime(Date.parse(String(res.data.updatedAt || "")));
+                syncedEl.textContent = syncedAt ? `마지막 수집 ${syncedAt}` : "";
+            }
+            return true;
+        }
+        if (statusEl) statusEl.textContent = "작업 오더를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        if (showToastOnError) showToast("⚠️ 한진 작업 오더를 불러오지 못했습니다.");
+    } catch (e) {
+        if (statusEl) statusEl.textContent = "작업 오더를 불러오지 못했습니다. 네트워크를 확인해 주세요.";
+        if (showToastOnError) showToast("⚠️ 네트워크 오류로 작업 오더를 불러오지 못했습니다.");
+    }
+    return false;
+}
+function showHanjinOrderPane(unlocked) {
+    const lockPane = document.getElementById("hanjinOrderLockPane");
+    const listPane = document.getElementById("hanjinOrderListPane");
+    if (lockPane) lockPane.classList.toggle("hidden", unlocked);
+    if (listPane) listPane.classList.toggle("hidden", !unlocked);
+}
+function renderHanjinOrderList() {
+    const listEl = document.getElementById("hanjinOrderList");
+    const countEl = document.getElementById("hanjinOrderListCount");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    const posts = Array.isArray(hanjinOrderPosts) ? hanjinOrderPosts : [];
+    if (countEl) countEl.textContent = `${posts.length}건`;
+    if (!posts.length) {
+        const empty = document.createElement("div");
+        empty.className = "hanjin-order-empty";
+        empty.textContent = "아직 수집된 작업 오더가 없습니다. 밴드에 새 글이 올라오면 10분 안에 여기에 표시됩니다.";
+        listEl.appendChild(empty);
+        return;
+    }
+    const seenKey = getHanjinOrderSeenKey();
+    posts.forEach((post) => {
+        const item = document.createElement("div");
+        item.className = "hanjin-order-item" + (post && post.key && post.key !== seenKey ? "" : "");
+        const head = document.createElement("div");
+        head.className = "hanjin-order-item-head";
+        const author = document.createElement("span");
+        author.className = "hanjin-order-item-author";
+        author.textContent = String((post && post.author) || "밴드 글");
+        const time = document.createElement("span");
+        time.className = "hanjin-order-item-time";
+        time.textContent = formatHanjinOrderTime(post && post.createdAtMs) || "";
+        head.appendChild(author);
+        head.appendChild(time);
+        item.appendChild(head);
+        const body = document.createElement("p");
+        body.className = "hanjin-order-item-body";
+        body.textContent = String((post && post.content) || "");
+        item.appendChild(body);
+        if (post && post.url && /^https?:\/\//i.test(String(post.url))) {
+            const link = document.createElement("a");
+            link.className = "hanjin-order-item-link";
+            link.href = String(post.url);
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "밴드에서 원문 보기 →";
+            item.appendChild(link);
+        }
+        listEl.appendChild(item);
+    });
+}
+function openHanjinWorkOrder() {
+    const alertModal = document.getElementById("hanjinOrderAlert");
+    if (alertModal) alertModal.style.display = "none";
+    const modal = document.getElementById("hanjinOrderModal");
+    if (!modal) return;
+    trackAppEvent('actions', 'hanjin_work_order_view');
+    const statusEl = document.getElementById("hanjinOrderModalStatus");
+    if (statusEl) statusEl.textContent = "불러오는 중...";
+    modal.style.display = "flex";
+    fetchHanjinOrderMeta();
+    let unlockedFlag = false;
+    try { unlockedFlag = sessionStorage.getItem(HANJIN_ORDER_UNLOCKED_KEY) === "1" || isAdminSessionVerified; } catch (e) { }
+    hanjinOrderUnlocked = Boolean(unlockedFlag && getHanjinOrderAdminToken());
+    if (hanjinOrderUnlocked) {
+        loadHanjinWorkOrders();
+    } else {
+        showHanjinOrderPane(false);
+        if (statusEl) statusEl.textContent = "";
+        const input = document.getElementById("hanjinOrderPasswordInput");
+        if (input) { input.value = ""; setTimeout(() => input.focus(), 80); }
+    }
+}
+function closeHanjinWorkOrder() {
+    const modal = document.getElementById("hanjinOrderModal");
+    if (modal) modal.style.display = "none";
+    const input = document.getElementById("hanjinOrderPasswordInput");
+    if (input) input.value = "";
+}
+async function unlockHanjinWorkOrder() {
+    const input = document.getElementById("hanjinOrderPasswordInput");
+    const statusEl = document.getElementById("hanjinOrderModalStatus");
+    const button = document.getElementById("hanjinOrderUnlockBtn");
+    const raw = String((input && input.value) || "").trim();
+    if (!raw) {
+        if (statusEl) statusEl.textContent = "관리자 비밀번호를 입력해 주세요.";
+        if (input) input.focus();
+        return;
+    }
+    if (statusEl) statusEl.textContent = "비밀번호를 확인하는 중...";
+    if (button) button.disabled = true;
+    try {
+        const result = await verifyHanjinOrderAdminPassword(raw);
+        if (!result.ok) {
+            if (statusEl) {
+                statusEl.textContent = result.reason === "rate_limited"
+                    ? "시도 횟수가 초과되었습니다. 잠시 후 다시 시도해 주세요."
+                    : result.reason === "offline"
+                        ? "서버 인증에 연결하지 못했습니다. 네트워크를 확인해 주세요."
+                        : "비밀번호가 일치하지 않습니다.";
+            }
+            if (input) { input.value = ""; input.focus(); }
+            return;
+        }
+        if (input) input.value = "";
+        const ok = await loadHanjinWorkOrders(true);
+        if (!ok && statusEl && !statusEl.textContent) statusEl.textContent = "작업 오더를 불러오지 못했습니다.";
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+/**
+ * 한진 작업 오더 잠금 해제 — 기존 관리자 인증 체계(/api/auth-session mode:'admin')를 그대로 씁니다.
+ * 서버가 관리자 비밀번호(기존 값 + 공통 0346)를 검증하고 서명 토큰을 발급합니다.
+ * 오프라인·정적 호스팅에서만 로컬 SHA-256 비교로 폴백하지만, 그 경우 서버 토큰이 없어 목록 조회는 되지 않습니다.
+ */
+async function verifyHanjinOrderAdminPassword(rawPassword) {
+    try {
+        const serverAuth = await fetchPortApiJson("/api/auth-session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "admin", password: String(rawPassword || "").trim() })
+        });
+        if (serverAuth && serverAuth.status === 429) return { ok: false, reason: "rate_limited" };
+        if (serverAuth && serverAuth.status === 401) return { ok: false, reason: "invalid" };
+        if (serverAuth && serverAuth.status === 200 && serverAuth.data && serverAuth.data.ok) {
+            if (serverAuth.data.token) saveAdminSessionToken(serverAuth.data.token, serverAuth.data.expiresAt);
+            if (serverAuth.data.customToken && auth && typeof auth.signInWithCustomToken === "function") {
+                try {
+                    const cred = await auth.signInWithCustomToken(serverAuth.data.customToken);
+                    if (cred && cred.user) currentAuthUser = cred.user;
+                } catch (e) { console.warn("한진 작업 오더 관리자 세션 로그인 폴백:", e && e.message); }
+            }
+            isAdminSessionVerified = true;
+            try { sessionStorage.setItem("busanPortAdminVerified", "1"); } catch (e) { }
+            return { ok: true };
+        }
+    } catch (e) {
+        // 아래 로컬 해시 폴백으로 진행
+    }
+    let digest = "";
+    try { digest = String(await sha256Hex(String(rawPassword || "").trim()) || "").toLowerCase(); } catch (e) { }
+    if (digest && isAcceptedAdminPasswordHash(digest)) {
+        isAdminSessionVerified = true;
+        try { sessionStorage.setItem("busanPortAdminVerified", "1"); } catch (e) { }
+        return { ok: false, reason: "offline" };
+    }
+    return { ok: false, reason: "invalid" };
+}
+function initHanjinWorkOrder() {
+    if (!document.getElementById("hanjinOrderBlock")) return;
+    fetchHanjinOrderMeta();
+    if (hanjinOrderPollTimer) clearInterval(hanjinOrderPollTimer);
+    hanjinOrderPollTimer = setInterval(() => {
+        if (document.hidden) return;
+        fetchHanjinOrderMeta();
+    }, HANJIN_ORDER_POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) fetchHanjinOrderMeta();
+    });
+}
+
 /* ── 식단 업로드 (전체 터미널 공용) : 찾기 → 업로드 2버튼 방식 ──
    · 찾기  : 파일 선택창을 열어 사진을 고르고 파일명·크기를 표시합니다(저장 없음).
    · 업로드: 비밀번호(9363) 확인 → 선택한 사진 검증·Storage 저장 → settings 문서 갱신. */
@@ -11801,6 +12166,7 @@ window.onload = async () => {
     ["t1", "t2", "t3"].forEach(loadSectionTicker);
     trackVisitorSession();
     initTodayVisitorBadge();
+    try { initHanjinWorkOrder(); } catch (e) { console.warn("한진 작업 오더 초기화 실패(무시):", e && e.message); }
     ensureTodayUpdateNotice();
     subscribeEmergencyNotice();
     try { const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset()); const todayStr = now.toISOString().split('T')[0]; const sDate = document.getElementById('wageStartDate'); const eDate = document.getElementById('wageEndDate'); if(sDate) sDate.value = todayStr; if(eDate) eDate.value = todayStr; if (typeof syncWageHourlyYearLabel === 'function') syncWageHourlyYearLabel(todayStr); const initMonth = parseInt(todayStr.split('-')[1], 10) || (now.getMonth() + 1); highlightSeasonRow(initMonth); applySeasonDefaultHours(initMonth, true); if (typeof updateWageHoursBreakdown === 'function') updateWageHoursBreakdown(); else if (typeof syncWageHoursBlockSize === 'function') syncWageHoursBlockSize(); if (typeof loadWageScheduledShipsForDate === 'function') loadWageScheduledShipsForDate(todayStr, false); } catch(e) { console.error("날짜 초기화 오류", e); } 

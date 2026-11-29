@@ -12,18 +12,52 @@ import { readFileSync } from 'node:fs';
 const ROOT = new URL('..', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 
-/** 주석(// ...)을 제거해 JSONC 를 JSON 으로 파싱합니다. 문자열 안의 // 는 다루지 않습니다(설정 파일 한정). */
+/**
+ * 주석을 제거해 JSONC 를 JSON 으로 파싱합니다.
+ * 2026-11-29: 문자열 안의 슬래시-별 조합(예: /api 의 와일드카드 경로)과
+ * 크론 표기의 별-슬래시 조합(예: 10분 간격 크론)을 정규식이 주석으로 오인해 JSON 이 깨졌습니다.
+ * 그래서 문자열 상태를 추적하는 작은 스캐너로 바꿉니다(설정 파일 한정, 이스케이프 처리 포함).
+ */
 function parseJsonc(text) {
-  const withoutBlock = text.replace(/\/\*[\s\S]*?\*\//g, '');
-  return JSON.parse(withoutBlock.replace(/^\s*\/\/.*$/gm, ''));
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if (ch === '/' && next === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return JSON.parse(out);
 }
 
 const wrangler = parseJsonc(read('wrangler.jsonc'));
 const worker = read('worker/index.ts');
 const crons = wrangler.triggers?.crons ?? [];
 
-test('wrangler.jsonc 에 매시간 선박 스케줄 감시 크론(5 * * * *)이 등록되어 있다', () => {
-  assert.ok(crons.includes('5 * * * *'), "매시간 크론 '5 * * * *' 이 없습니다");
+test('wrangler.jsonc 에 10분 크론(*/10 * * * *)이 등록되어 있다', () => {
+  // 2026-11-29: Cloudflare Free 플랜의 크론 5개 제한 때문에 기존 매시간 '5 * * * *' 을
+  //   10분 크론으로 합쳤습니다. 정각(:00 UTC) 실행에서 기존 선박 스케줄 감시도 함께 돕니다.
+  assert.ok(crons.includes('*/10 * * * *'), "10분 크론 '*/10 * * * *' 이 없습니다");
+  assert.ok(!crons.includes('5 * * * *'), "합쳐진 '5 * * * *' 크론이 남아 있습니다");
   assert.ok(crons.length <= 5, 'Cloudflare Workers Free 플랜은 계정당 Cron Trigger 5개까지입니다');
 });
 
@@ -50,7 +84,8 @@ test('worker scheduled 핸들러가 모든 크론을 /api/cron/* 로 매핑한�
   for (const cron of crons) {
     assert.ok(table.includes(`'${cron}'`), `CRON_TASKS 에 '${cron}' 매핑이 없습니다`);
   }
-  assert.match(table, /'5 \* \* \* \*':\s*'\/api\/cron\/schedule-watch'/, '매시간 크론은 schedule-watch 를 호출해야 합니다');
+  assert.match(table, /'\*\/10 \* \* \* \*':\s*'\/api\/cron\/hanjin-work-orders'/, '10분 크론은 한진 작업 오더 수집을 호출해야 합니다');
+  assert.match(worker, /'\/api\/cron\/schedule-watch'/, '정각 실행에서 선박 스케줄 감시도 함께 호출해야 합니다');
 });
 
 test('선박 스케줄 감시 워크플로는 대상 URL 을 저장소 variable 로 덮어쓸 수 있다', () => {
