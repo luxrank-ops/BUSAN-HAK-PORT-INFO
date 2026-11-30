@@ -9,15 +9,17 @@ name: 일일 기능 점검 (매일 04시 KST)
 #   2. npm run check (타입·필수 파일·JSON·HTML 문법)
 #   3. node scripts/daily-inspection.mjs 실행 → 보고서 생성
 #   4. 생성된 보고서를 Git에 커밋 & 푸시 (변경 시에만)
-#   5. Vercel Cron도 동일 시각(19:00 UTC)에 /api/cron/daily-inspection 을 호출
-#      — 서버리스에서는 응답 바디에 보고서를 포함해 반환 (파일은 /tmp에 휘발)
-#   6. GitHub Actions는 영구 보관소이므로, 두 경로 모두 보고서를 남깁니다.
+#   5. 일일 점검 메일은 Cloudflare Cron Trigger(0 19 * * * UTC = 04:00 KST)가
+#      /api/cron/daily-inspection 을 호출해 발송합니다(2026-11-27 Vercel Cron 중복 제거).
+#   6. GitHub Actions는 영구 보관소이므로 보고서 커밋·아티팩트를 남깁니다.
+#
+# 실패 처리
+#   · 점검이 FAIL 이어도 이 워크플로는 끝까지 진행해 규칙 테스트·보고서 커밋을 마칩니다.
+#     최종 단계가 점검/규칙 테스트 결과를 모아 워크플로를 실패로 만듭니다.
 #
 # 사전 준비 (권장)
-#   - Vercel Project Settings → Environment Variables 에 CRON_SECRET 등록
-#     (Vercel Cron이 /api/cron/daily-inspection 을 인증 호출)
 #   - GitHub Settings → Secrets and variables → Actions 에 CRON_SECRET 등록
-#     (향후 Vercel Cron 대신 GitHub Actions에서 API 호출로 확장 시 사용)
+#     (향후 Vercel/Cloudflare API 직접 호출로 확장 시 사용)
 
 on:
   schedule:
@@ -58,7 +60,7 @@ jobs:
       - name: 일일 기능 점검 실행
         id: inspection
         # 보고서 메일 발송 (선택) — 자격증명이 없으면 자동으로 건너뜁니다(skipped).
-        # Vercel Cron(/api/cron/daily-inspection)이 같은 시각에 발송하므로 기본값은 꺼둡니다.
+        # Cloudflare Cron Triggers(/api/cron/daily-inspection)가 같은 시각에 발송하므로 기본값은 꺼둡니다.
         # 켜려면 저장소 variables 에 REPORT_EMAIL_ON_CLI=1, secrets 에 전송 자격증명을 등록하세요.
         # (환경변수 설명: .env.example 의 "9. 일일 점검 보고서 메일")
         env:
@@ -78,7 +80,13 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
         run: |
-          set -euo pipefail
+          # 2026-11-30: 예전에는 'set -e' + pipefail 조합 때문에 점검이 FAIL(exit 1)로 끝나는 순간
+          #   셸이 종료되어 status=${PIPESTATUS[0]} 에 도달하지 못했고, exit_code 가 'not_run' 으로 남았으며
+          #   뒤따르는 규칙 테스트·보고서 커밋 단계까지 통째로 건너뛰었습니다.
+          #   → 실패해도 종료 코드를 정확히 기록하고, 이 단계는 성공으로 끝냅니다.
+          #     최종 판정은 마지막 '점검 결과를 워크플로 상태에 반영' 단계가 담당합니다.
+          set -uo pipefail
+          echo "exit_code=1" >> "$GITHUB_OUTPUT" # 기본값 — 스크립트가 비정상 종료해도 'not_run' 대신 '1'
           echo "=== 일일 기능 점검 시작 ($(date -u) UTC / $(TZ=Asia/Seoul date) KST) ==="
           node scripts/daily-inspection.mjs 2>&1 | tee /tmp/inspection.log
           status=${PIPESTATUS[0]}
@@ -87,7 +95,8 @@ jobs:
           echo "=== 점검 로그 ==="
           cat /tmp/inspection.log
           # WARN만 있어도 성공으로 처리 (FAIL만 실패)
-          if grep -q "FAIL" /tmp/inspection.log; then
+          #   'FAIL 0' 같은 요약 문구에 걸리지 않도록 결과 줄/FAIL 항목 줄만 검사합니다.
+          if grep -qE "결과: FAIL|FAIL 항목" /tmp/inspection.log; then
             echo "::warning::점검에서 FAIL 항목이 발견되었습니다 — 보고서를 확인하세요."
           fi
           # daily-inspection.mjs는 FAIL 시 exit 1 — CI를 실패로 만들되 보고서 커밋은 진행
@@ -97,6 +106,8 @@ jobs:
           exit 0
 
       - name: Java 설정 (Firestore 에뮬레이터용)
+        # 점검 step 이 비정상 종료해도 규칙 테스트 준비는 진행합니다.
+        if: ${{ !cancelled() && steps.quality.outcome == 'success' }}
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -104,6 +115,7 @@ jobs:
 
       - name: Firestore 보안 규칙 테스트
         id: rules
+        if: ${{ !cancelled() && steps.quality.outcome == 'success' }}
         run: |
           set +e
           npm run test:rules 2>&1 | tee /tmp/rules.log
@@ -118,6 +130,8 @@ jobs:
 
       - name: 보고서 커밋
         id: report_commit
+        # 점검·규칙 테스트가 실패해도 보고서는 커밋·보존합니다(재현 근거 확보).
+        if: ${{ !cancelled() && steps.quality.outcome == 'success' }}
         run: |
           set -euo pipefail
           # 생성된 보고서 확인
