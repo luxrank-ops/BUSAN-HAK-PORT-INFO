@@ -32,6 +32,7 @@ test('index.html 에 인라인 <style> 블록이 없다', () => {
 test('전역 스크립트 파일이 모두 존재하고 HTML 에 load 순서대로 참조된다', () => {
     const expectedOrder = [
         'public/js/notifications.js',
+        'public/js/legacy-cutover.js',
         'public/js/app.js',
         'public/js/roster-engine.js',
         'public/js/leader-access.js',

@@ -12153,6 +12153,8 @@ async function stopEmergencyNotice() {
 }
 
 window.onload = async () => { 
+    // 🚫 옛 주소 서비스 종료(2026-12-01 00:00 KST) — 차단 화면만 보이고 앱은 초기화하지 않습니다.
+    if (window.__HAKPORT_LEGACY_CUTOVER__ === true) return;
     // 🖥️ PC 접속 위치 기록 비콘은 가장 먼저 보냅니다.
     //    (아래 초기화 코드에서 예외가 발생해도 '최근 3일 PC 접속자 위치' 기록이 비지 않도록)
     try { sendVisitorBeacon(); } catch (e) { console.warn("방문자 비콘 준비 실패(무시):", e && e.message); }

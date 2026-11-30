@@ -50,6 +50,8 @@ import type {
   SelfCheckAction,
   SelfCheckBaseline
 } from './scripts/weekly-self-check.mjs';
+// 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST (middleware.js · js/legacy-cutover.js 와 같은 기준)
+import { createLegacyCutoverMiddleware } from './shared/legacy-cutover.mjs';
 // 방문자 위치 집계 — CLI(scripts/pc-visitor-report.mjs)와 같은 함수를 씁니다(단일 사본).
 import {
   buildDayWindow as buildVisitorDayWindow,
@@ -3414,6 +3416,11 @@ if (process.env.NODE_ENV !== 'test' && !IS_VERCEL) {
 }
 
 // --- Express 라우트 ---
+// 🚫 옛 주소(vercel.app) 서비스 종료 — 2026-12-01 00:00 KST 부터 이 주소의 서버 경로는 닫힙니다.
+//    Vercel 정적 HTML 은 middleware.js 가 먼저 막고, 여기서는 /api(410 JSON)·그 밖의 서버 경로(안내 페이지만)
+//    를 막습니다. /api/health·/api/cron/* (시크릿 보호) 는 예외입니다 — 크론·상태 점검이 계속 돌아야 합니다.
+app.use(createLegacyCutoverMiddleware());
+
 // ⚡ A-7: 텍스트 응답 gzip 압축 (index.html 820KB → 약 175KB)
 // Cloudflare Workers 의 HTTP 계층이 이미 Accept-Encoding 협상·압축을 처리하므로,
 // Express compression() 을 그대로 두면 응답이 두 번 압축되어 브라우저가 디코딩하지 못합니다.
