@@ -53,9 +53,10 @@ function createMealHarness(options = {}) {
         document: { getElementById: (id) => (id ? element(id) : null) },
         alert: (msg) => records.alerts.push(String(msg)),
         showToast: (msg) => records.toasts.push(String(msg)),
-        verifyAdmin: async () => {
+        createMealUploadContext: async () => {
             records.verifyAdminCalls = (records.verifyAdminCalls || 0) + 1;
-            return options.verifyAdmin === false ? false : true;
+            if (options.verifyAdmin === false) return null;
+            return { db: context.db, storage: context.storage, cleanup: async () => { records.cleaned = true; } };
         },
         currentMealTerminalId: options.terminalId || 'bnct',
         firebase: { firestore: { FieldValue: { serverTimestamp: () => 'SERVER_TS' } } },
@@ -122,10 +123,38 @@ test('식단 업로드 비밀번호: 클라이언트·서버 기본 해시가 93
     assert.notEqual(serverHash[1], OLD_PIN_HASH, '구 서버 비밀번호 해시가 그대로 남아 있습니다');
 });
 
-test('식단 업로드 검증은 관리자 세션(서버 발급) 경로를 그대로 사용한다', () => {
+test('식단 업로드 검증은 서버 발급 식단 전용 인증을 사용한다', () => {
     const submit = extractFunction(appJs, 'submitHjncMealUpload');
     assert.ok(submit, 'submitHjncMealUpload 함수가 없습니다');
-    assert.match(submit, /verifyAdmin\(\)/, '업로드 전 비밀번호 검증이 사라졌습니다');
+    assert.match(submit, /createMealUploadContext\(\)/, '업로드 전 비밀번호 검증이 사라졌습니다');
+});
+
+test('식단 인증은 별도 Firebase 앱을 사용하고 기존 로그인에 영향을 주지 않는다', async () => {
+    const calls = [];
+    const mealApp = {
+        auth: () => ({
+            setPersistence: async (persistence) => calls.push(['persistence', persistence]),
+            signInWithCustomToken: async (token) => calls.push(['signIn', token])
+        }),
+        firestore: () => 'meal-db', storage: () => 'meal-storage',
+        delete: async () => calls.push(['delete'])
+    };
+    const sandbox = vm.createContext({
+        isAdminSessionVerified: false, hasServerBackedAdminAccess: () => false,
+        prompt: () => MEAL_PIN, firebaseConfig: {}, Date, Math,
+        firebase: { initializeApp: () => mealApp, auth: { Auth: { Persistence: { NONE: 'none' } } } },
+        fetchPortApiJson: async (_url, options) => {
+            assert.deepEqual(JSON.parse(options.body), { mode: 'meal-upload', password: MEAL_PIN });
+            return { status: 200, data: { customToken: 'scoped-token' } };
+        },
+        alert: (message) => { throw new Error(message); }
+    });
+    vm.runInContext(extractFunction(appJs, 'createMealUploadContext'), sandbox);
+    const context = await sandbox.createMealUploadContext();
+    assert.equal(context.db, 'meal-db');
+    assert.equal(context.storage, 'meal-storage');
+    await context.cleanup();
+    assert.deepEqual(calls, [['persistence', 'none'], ['signIn', 'scoped-token'], ['delete']]);
 });
 
 test('비밀번호 평문이 배포 자산에 남아 있지 않다 (조장 접근 포함)', () => {
@@ -200,6 +229,7 @@ test('업로드: 선택한 파일을 Storage 저장 후 settings 문서를 갱�
     assert.equal(element('hjncMealUploadBtn').disabled, true, '업로드 후 선택이 초기화되어야 합니다');
     assert.equal(element('hjncMealUploadBtn').innerText, '⬆️ 업로드');
     assert.equal(records.toasts.length, 1);
+    assert.equal(records.cleaned, true);
 });
 
 test('업로드: 비밀번호가 틀리면 저장하지 않는다', async () => {

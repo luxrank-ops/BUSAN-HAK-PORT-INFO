@@ -4154,6 +4154,39 @@ function handleHjncMealFileSelected(input) {
     mealSelectedFile = file;
     syncHjncMealUploadUI("사진을 선택했습니다. '업로드' 버튼을 누르면 저장됩니다.");
 }
+// 별도 Firebase 앱으로 식단 전용 인증을 사용해 기존 근로자 로그인은 유지합니다.
+async function createMealUploadContext() {
+    if (isAdminSessionVerified && hasServerBackedAdminAccess()) return { db, storage, cleanup: async () => {} };
+    const input = prompt("식단 업로드 비밀번호(또는 관리자 이메일:비밀번호)를 입력하세요:");
+    if (!input || !input.trim()) return null;
+    const raw = input.trim();
+    const mealApp = firebase.initializeApp(firebaseConfig, `meal-upload-${Date.now()}-${Math.random()}`);
+    try {
+        const mealAuth = mealApp.auth();
+        await mealAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
+        if (raw.includes(":") && raw.includes("@")) {
+            const index = raw.indexOf(":");
+            await mealAuth.signInWithEmailAndPassword(raw.slice(0, index).trim(), raw.slice(index + 1).trim());
+        } else {
+            const result = await fetchPortApiJson("/api/auth-session", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ mode: "meal-upload", password: raw })
+            });
+            if (!result || result.status !== 200 || !result.data || !result.data.customToken) {
+                if (result && result.status === 429) throw new Error("시도 횟수가 초과되었습니다. 잠시 후 다시 시도해 주세요.");
+                if (result && result.status === 401) throw new Error("비밀번호가 틀렸습니다.");
+                throw new Error("인증 서버에 연결할 수 없습니다. 다시 시도해 주세요.");
+            }
+            await mealAuth.signInWithCustomToken(result.data.customToken);
+        }
+        return { db: mealApp.firestore(), storage: mealApp.storage(), cleanup: async () => { await mealApp.delete(); } };
+    } catch (error) {
+        await mealApp.delete().catch(() => {});
+        alert("식단 업로드 인증 실패: " + (error && error.message ? error.message : error));
+        return null;
+    }
+}
 async function submitHjncMealUpload() {
     if (mealUploadBusy) return;
     const status = document.getElementById("hjncMealStatus");
@@ -4163,14 +4196,17 @@ async function submitHjncMealUpload() {
     }
     const file = mealSelectedFile;
     const terminalId = currentMealTerminalId;
-    if (!(await verifyAdmin())) return;
     mealUploadBusy = true;
-    syncHjncMealUploadUI("이미지 업로드 중...");
+    syncHjncMealUploadUI("인증 중...");
+    let mealContext = null;
     try {
+        mealContext = await createMealUploadContext();
+        if (!mealContext) { mealUploadBusy = false; syncHjncMealUploadUI(); return; }
+        syncHjncMealUploadUI("이미지 업로드 중...");
         const safeFileName = String(file.name || "meal.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
         const storagePath = terminalId === "hjnc" ? "hjnc-meals" : `terminal-meals/${terminalId}`;
         const snapshot = await new Promise((resolve, reject) => {
-            const task = storage.ref(`${storagePath}/${Date.now()}_${safeFileName}`).put(file);
+            const task = mealContext.storage.ref(`${storagePath}/${Date.now()}_${safeFileName}`).put(file);
             task.on("state_changed", (snap) => {
                 const total = snap && snap.totalBytes ? snap.totalBytes : 0;
                 const pct = total ? Math.round((snap.bytesTransferred / total) * 100) : 0;
@@ -4179,7 +4215,7 @@ async function submitHjncMealUpload() {
             }, reject, () => resolve(task.snapshot));
         });
         const imageUrl = await snapshot.ref.getDownloadURL();
-        await db.collection("settings").doc(getTerminalMealDocumentId(terminalId)).set({ imageUrl, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await mealContext.db.collection("settings").doc(getTerminalMealDocumentId(terminalId)).set({ imageUrl, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
         mealUploadBusy = false;
         resetHjncMealUploadSelection("✅ 식단 이미지가 업데이트되었습니다.");
         if (currentMealTerminalId === terminalId) {
@@ -4192,6 +4228,8 @@ async function submitHjncMealUpload() {
         mealUploadBusy = false;
         syncHjncMealUploadUI("❌ 이미지 업로드에 실패했습니다. 다시 시도해 주세요.");
         alert("식단 이미지 업로드 실패: " + (error && error.message ? error.message : error));
+    } finally {
+        if (mealContext) await mealContext.cleanup().catch(() => {});
     }
 }
 /* 구 버전 index.html(서비스워커 캐시) 호환 별칭 */
