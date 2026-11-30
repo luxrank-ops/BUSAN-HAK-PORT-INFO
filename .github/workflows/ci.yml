@@ -20,9 +20,25 @@ jobs:
     if: github.ref == 'refs/heads/arena/2568fd06-busan-hak-port-info' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - name: 운영 식단 인증 상태 확인 (민감 응답 미출력)
+      - name: 운영 식단 인증과 Firebase 로그인 확인 (민감 응답 미출력)
         run: |
-          node -e 'const pin = ["93", "63"].join(""); fetch("https://busan-hak-port-info.luxrank.workers.dev/api/auth-session", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:"meal-upload",password:pin})}).then(async r => { const b = await r.json().catch(() => ({})); console.log(`::notice title=Meal auth diagnostic::status=${r.status} error=${b.error || "none"} hasCustomToken=${Boolean(b.customToken)} mode=${b.mode || "none"}`); if (r.status !== 200 || !b.customToken) process.exitCode = 1; }).catch(e => { console.error("::error::Diagnostic request failed: " + e.message); process.exitCode = 1; });'
+          node --input-type=module <<'NODE'
+          try {
+            const pin = ['93', '63'].join('');
+            const response = await fetch('https://busan-hak-port-info.luxrank.workers.dev/api/auth-session', {
+              method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: 'meal-upload', password: pin})
+            });
+            const body = await response.json();
+            if (!body.customToken) throw new Error(`server status=${response.status} error=${body.error || 'unknown'}`);
+            const key = 'AIzaSyBWFZr9TE9yybZJCJjEXSsv1YCpGkVb0kA';
+            const auth = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${key}`, {
+              method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: body.customToken, returnSecureToken: true})
+            });
+            const result = await auth.json();
+            console.log(`::notice title=Meal Firebase diagnostic::status=${auth.status} error=${result.error?.message || 'none'} idToken=${Boolean(result.idToken)}`);
+            if (!auth.ok || !result.idToken) process.exitCode = 1;
+          } catch (error) { console.error(`::error::Diagnostic failed: ${error.message}`); process.exitCode = 1; }
+          NODE
   validate:
     name: 빌드 및 검증
     runs-on: ubuntu-latest
