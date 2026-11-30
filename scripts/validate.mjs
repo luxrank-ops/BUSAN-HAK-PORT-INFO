@@ -6,6 +6,7 @@ import yaml from 'js-yaml';
 // 전역 스크립트 로드 순서(index.html 과 동일) — scripts/app-source.mjs 와 일치해야 합니다.
 const appJsFiles = [
   'public/js/notifications.js',
+  'public/js/legacy-cutover.js',
   'public/js/app.js',
   'public/js/roster-engine.js',
   'public/js/leader-access.js',

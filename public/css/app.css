@@ -4981,6 +4981,23 @@ body.dark-mode .migration-btn-ghost { background: var(--n-900); border-color: va
     .migration-bar { padding: var(--sp-7) var(--sp-8); }
 }
 
+/* ══════════════════════════════════════════════════════════════════════
+   🚫 옛 주소 서비스 종료 화면 (2026-12-01 00:00 KST ~)
+   · 옛 주소(vercel.app)에서만 html.legacy-cutover 가 붙습니다(js/legacy-cutover.js).
+   · 앱 본문은 전부 숨기고 정중한 안내 문구만 남깁니다 — 새 주소 URL·링크·닫기 버튼 없음.
+   ══════════════════════════════════════════════════════════════════════ */
+.legacy-cutover-block { display: none; }
+html.legacy-cutover,
+html.legacy-cutover body { overflow: hidden; background: var(--navy-900); }
+html.legacy-cutover body > *:not(.legacy-cutover-block) { display: none !important; }
+html.legacy-cutover .legacy-cutover-block { position: fixed; inset: 0; z-index: var(--z-modal-lock); display: flex; align-items: center; justify-content: center; padding: var(--sp-20); box-sizing: border-box; background: var(--navy-900); }
+.legacy-cutover-card { width: 100%; max-width: 420px; padding: var(--sp-20) var(--sp-18); box-sizing: border-box; border-radius: var(--radius-3xl); background: var(--card-bg); box-shadow: var(--shadow-elev-4); text-align: center; }
+.legacy-cutover-title { margin: 0; font-size: var(--fs-fluid-2); font-weight: var(--fw-black); color: var(--text-main); line-height: var(--lh-6); word-break: keep-all; }
+.legacy-cutover-desc { margin: var(--sp-12) 0 0; font-size: var(--fs-fluid-4); font-weight: var(--fw-semibold); color: var(--text-sub); line-height: var(--lh-8); word-break: keep-all; }
+body.dark-mode .legacy-cutover-card { background: var(--surface-dark); }
+body.dark-mode .legacy-cutover-title { color: var(--n-050); }
+body.dark-mode .legacy-cutover-desc { color: var(--n-250); }
+
 /* ══════════════ ☂️ 비 예보 플로팅 카드 (2026-11-26 · 학포트 이식) ══════════════
    이모티학 원본(비 예보 플로팅 카드)을 학포트 디자인 토큰으로 재구현했습니다.
    하단 고정 내비(.bottom-nav) 위에 뜨고, 모달(--z-modal) 아래에 머뭅니다. */

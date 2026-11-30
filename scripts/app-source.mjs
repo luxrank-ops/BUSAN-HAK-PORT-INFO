@@ -18,6 +18,7 @@ const ROOT = new URL('..', import.meta.url);
 /** index.html 의 전역 스크립트 로드 순서 (notifications → app → 조장 → 선박 → 탭뷰 → 터미널 A/S 요청 → 운영자에게 바란다 → 비 예보 플로팅) */
 export const APP_JS_FILES = [
     'public/js/notifications.js',
+    'public/js/legacy-cutover.js',
     'public/js/app.js',
     'public/js/roster-engine.js',
     'public/js/leader-access.js',
@@ -30,7 +31,7 @@ export const APP_JS_FILES = [
 ];
 
 /** A-1 분리 버전 — index.html 의 ?v= 파라미터 · service-worker 캐시 버전을 함께 올려야 합니다. */
-export const APP_ASSET_VERSION = '2027.103';
+export const APP_ASSET_VERSION = '2027.104';
 
 export function readAppFile(relativePath) {
     return readFileSync(new URL(`./${relativePath}`, ROOT), 'utf8');

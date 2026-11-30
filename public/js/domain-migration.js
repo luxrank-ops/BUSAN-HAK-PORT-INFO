@@ -178,6 +178,9 @@
     }
 
     function init() {
+        // 🚫 2026-12-01 00:00 KST 이후 옛 주소는 앱 대신 서비스 종료 안내만 보입니다.
+        //    (js/legacy-cutover.js 가 window.__HAKPORT_LEGACY_CUTOVER__ 를 세우고 화면을 가립니다.)
+        if (window.__HAKPORT_LEGACY_CUTOVER__ === true) return;
         if (!el('migrationNoticeBar') || !el('migrationModal')) return;
         renderBar();
         bindBar();
