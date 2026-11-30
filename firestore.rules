@@ -144,6 +144,10 @@ service cloud.firestore {
       allow create, update: if isSignedIn() && settingId != 'admin' && isValidId(settingId) && (
         (isAdmin() && settingId == 'emergency_notice' && isValidEmergencyNoticeWrite()) ||
         (isAdmin() && settingId != 'emergency_notice') ||
+        ('mealUpload' in request.auth.token && request.auth.token.mealUpload == true &&
+          settingId in ['hjnc_meal', 'meal_bnct', 'meal_dgt', 'meal_bct', 'meal_pnc', 'meal_hpnt', 'meal_pnit', 'meal_bptc', 'meal_hbct'] &&
+          incoming().keys().hasOnly(['imageUrl', 'updatedAt']) &&
+          isValidHttpUrl(incoming().imageUrl) && incoming().updatedAt is timestamp) ||
         (settingId == 'banner' && incoming().diff(existing()).affectedKeys().hasOnly(['userMessages']) && incoming().userMessages is list && incoming().userMessages.size() <= 3)
       );
       allow delete: if isAdmin() && settingId != 'admin';

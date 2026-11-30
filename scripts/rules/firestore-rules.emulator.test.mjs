@@ -102,6 +102,23 @@ if (!EMULATOR_AVAILABLE) {
         });
     };
 
+    describe('식단 전용 권한', () => {
+        test('식단 문서만 저장하고 다른 설정과 일지는 수정할 수 없다', async () => {
+            await seed(async () => {});
+            const meal = testEnv.authenticatedContext('meal_uploader', { mealUpload: true }).firestore();
+            const data = { imageUrl: 'https://example.com/meal.png', updatedAt: serverTimestamp() };
+            await ok(setDoc(doc(meal, 'settings/hjnc_meal'), data));
+            await ok(setDoc(doc(meal, 'settings/meal_bnct'), data));
+            await denied(setDoc(doc(stranger(), 'settings/meal_bnct'), data));
+            await denied(setDoc(doc(meal, 'settings/meal_unlisted'), data));
+            await denied(setDoc(doc(meal, 'settings/banner'), data));
+            await denied(setDoc(doc(meal, 'settings/emergency_notice'), data));
+            await denied(setDoc(doc(meal, 'settings/meal_bnct'), { ...data, extra: true }));
+            await denied(deleteDoc(doc(meal, 'settings/meal_bnct')));
+            await denied(setDoc(doc(meal, 'work_logs/other'), { workerId: 'other' }));
+        });
+    });
+
     describe('work_logs (근무일지·임금 기록)', () => {
         test('본인(workerId 클레임 일치)이 저장한 일지를 다시 저장할 수 있다', async () => {
             await seed(async (db) => {

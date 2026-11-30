@@ -159,7 +159,7 @@ const screenUnlockAttempts = new Map<string, { count: number; resetAt: number }>
  */
 function isScreenUnlockRateLimited(
   ip: string,
-  scope: 'screen' | 'emergency' | 'admin' | 'worker' | 'anon' | 'ocr' = 'screen',
+  scope: 'screen' | 'emergency' | 'admin' | 'meal-upload' | 'worker' | 'anon' | 'ocr' = 'screen',
   maxAttempts: number = scope === 'anon' ? 120 : scope === 'worker' ? 20 : scope === 'ocr' ? 5 : SCREEN_UNLOCK_MAX_ATTEMPTS
 ): boolean {
   const now = Date.now();
@@ -4048,6 +4048,37 @@ app.post('/api/auth-session', async (req, res) => {
     clientId?: unknown;
   };
   const mode = String(body.mode || 'anonymous').trim().toLowerCase();
+
+  if (mode === 'meal-upload') {
+    // 식단 전용 토큰만 발급합니다. 관리자 세션이나 관리자 UID는 발급하지 않습니다.
+    if (isScreenUnlockRateLimited(ip, 'meal-upload')) {
+      res.status(429).json({ ok: false, error: 'too_many_attempts' });
+      return;
+    }
+    let password = String(body.password ?? '').trim();
+    password = password.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    if (!password) {
+      res.status(400).json({ ok: false, error: 'missing_password' });
+      return;
+    }
+    const digest = crypto.createHash('sha256').update(password, 'utf8').digest();
+    const mealDigest = Buffer.from(DEFAULT_ADMIN_PW_HASH, 'hex');
+    const valid = crypto.timingSafeEqual(digest, mealDigest) || await verifyAdminPassword(password);
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'invalid_password' });
+      return;
+    }
+    try {
+      const serverAuth = resolveServerAuth();
+      if (!serverAuth) throw new Error('custom_token_unavailable');
+      const customToken = await serverAuth.createCustomToken('meal_uploader', { mealUpload: true });
+      res.json({ ok: true, mode: 'meal-upload', customToken });
+    } catch (err: any) {
+      console.warn('[auth-session] meal custom token 발급 실패:', err?.message || err);
+      res.status(503).json({ ok: false, error: 'custom_token_unavailable' });
+    }
+    return;
+  }
 
   if (mode === 'admin') {
     if (isScreenUnlockRateLimited(ip, 'admin')) {
