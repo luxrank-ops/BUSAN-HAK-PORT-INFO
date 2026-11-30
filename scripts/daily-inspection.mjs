@@ -27,6 +27,9 @@ import { readFile, access, readdir, mkdir, writeFile, stat } from 'node:fs/promi
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 2026-11-30: 문자열을 인식하는 JSONC 파서로 wrangler.jsonc 를 읽습니다.
+//   정규식 주석 제거는 "\/api\/*" ~ "*\/5 * * * *" 사이를 주석으로 오인해 설정을 지웠습니다.
+import { parseJsonc } from './lib/jsonc.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -352,10 +355,9 @@ export async function runInspection(now = new Date()) {
     // Cloudflare Workers Cron Triggers — 일일 점검(0 19 UTC = 04:00 KST) 주 실행 경로
     try {
       const wranglerRaw = await readFile(path.join(ROOT, 'wrangler.jsonc'), 'utf8');
-      // JSONC 주석(// ...·/* ... */) 제거 후 파싱 (설정 파일 한정 단순 처리)
-      const wranglerJson = JSON.parse(
-        wranglerRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-      );
+      // JSONC 주석(// ...·/* ... */)을 문자열 인식 스캐너로 제거한 뒤 파싱합니다.
+      //   (scripts/lib/jsonc.mjs — scripts/workers-cron.test.mjs 와 같은 파서를 공유)
+      const wranglerJson = parseJsonc(wranglerRaw);
       const cfCrons = Array.isArray(wranglerJson.triggers?.crons) ? wranglerJson.triggers.crons : [];
       if (cfCrons.includes('0 19 * * *')) {
         addCheck('배포 설정', 'wrangler.jsonc crons 일일 점검', 'PASS', '0 19 * * * (04:00 KST) 등록됨');

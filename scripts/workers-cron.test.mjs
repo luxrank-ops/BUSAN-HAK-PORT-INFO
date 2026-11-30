@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+// 2026-11-30: 같은 JSONC 파서를 일일 점검(scripts/daily-inspection.mjs)과 공유합니다.
+import { parseJsonc } from './lib/jsonc.mjs';
 
 // ⏰ Cloudflare Workers Cron Trigger 회귀 방지 (2026-11-23)
 // 배경: GitHub Actions 예약 실행이 2026-08-27 이후 '느린 레인'으로 밀려 매시간 크론이
@@ -12,42 +14,9 @@ import { readFileSync } from 'node:fs';
 const ROOT = new URL('..', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 
-/**
- * 주석을 제거해 JSONC 를 JSON 으로 파싱합니다.
- * 2026-11-29: 문자열 안의 슬래시-별 조합(예: /api 의 와일드카드 경로)과
- * 크론 표기의 별-슬래시 조합(예: 10분 간격 크론)을 정규식이 주석으로 오인해 JSON 이 깨졌습니다.
- * 그래서 문자열 상태를 추적하는 작은 스캐너로 바꿉니다(설정 파일 한정, 이스케이프 처리 포함).
- */
-function parseJsonc(text) {
-  let out = '';
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (inString) {
-      out += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') { inString = true; out += ch; continue; }
-    if (ch === '/' && next === '/') {
-      while (i < text.length && text[i] !== '\n') i += 1;
-      out += '\n';
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
-      i += 1;
-      continue;
-    }
-    out += ch;
-  }
-  return JSON.parse(out);
-}
+// JSONC 파서는 scripts/lib/jsonc.mjs 로 분리했습니다(일일 점검과 공유).
+// 2026-11-29: 문자열 안의 슬래시-별 조합(예: /api 의 와일드카드 경로)과
+// 크론 표기의 별-슬래시 조합(예: 5분 간격 크론)을 정규식이 주석으로 오인해 JSON 이 깨졌습니다.
 
 const wrangler = parseJsonc(read('wrangler.jsonc'));
 const worker = read('worker/index.ts');
