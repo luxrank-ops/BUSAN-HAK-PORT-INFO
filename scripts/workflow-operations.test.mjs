@@ -40,6 +40,26 @@ test('일일 품질 검사와 보고서 푸시 실패는 Actions 결과에 반�
   assert.doesNotMatch(reportCommit.run, /git push\s*\|\|/, '보고서 푸시 실패를 성공처럼 숨기면 안 됩니다');
 });
 
+test('점검 step 은 FAIL 로 끝나도 exit_code 를 기록하고 후속 단계를 막지 않는다', () => {
+  // 2026-11-30: set -euo pipefail 이 살아 있으면 `node ... | tee` 가 exit 1 인 순간
+  //   셸이 종료되어 exit_code 가 'not_run' 이 되고, 규칙 테스트·보고서 커밋까지 건너뛰었습니다.
+  const inspection = steps.find((step) => step.id === 'inspection');
+  assert.ok(inspection, "id: inspection 점검 step 이 필요합니다");
+  assert.doesNotMatch(inspection.run, /set -euo pipefail/, '점검 step 에 set -euo pipefail 이 있으면 exit_code 기록 전에 종료됩니다');
+  assert.match(inspection.run, /echo "exit_code=1" >> "\$GITHUB_OUTPUT"/, "기본값 exit_code=1 을 먼저 기록해야 'not_run' 오표기를 막을 수 있습니다");
+  assert.match(inspection.run, /echo "exit_code=\$\{status\}" >> "\$GITHUB_OUTPUT"/);
+  assert.match(inspection.run, /exit 0\s*$/, '후속 단계를 위해 점검 step 은 성공으로 끝나야 합니다');
+
+  // 점검이 비정상 종료해도 규칙 테스트·보고서 커밋은 진행되어야 합니다.
+  for (const id of ['rules', 'report_commit']) {
+    const step = steps.find((s) => s.id === id);
+    assert.ok(step, `${id} step 이 필요합니다`);
+    assert.match(String(step.if || ''), /always\(\)|!cancelled\(\)/, `${id} step 은 점검 실패에도 실행되어야 합니다`);
+  }
+  const javaStep = steps.find((step) => step.uses === 'actions/setup-java@v6');
+  assert.match(String(javaStep.if || ''), /always\(\)|!cancelled\(\)/, 'Java 설정도 점검 실패 시 함께 실행되어야 합니다');
+});
+
 test('SEO 대표 URL과 사이트맵은 공식 workers.dev 도메인을 사용한다', () => {
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8');
