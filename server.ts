@@ -5893,7 +5893,7 @@ export async function runHanjinWorkOrderSync(options: {
 
   try {
     const url = `${BAND_POSTS_ENDPOINT}?access_token=${encodeURIComponent(accessToken)}&band_key=${encodeURIComponent(bandKey)}&locale=ko_KR`;
-    const response = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json' } });
+    const response = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
     const rawText = await response.text();
     let payload: any = null;
     try { payload = JSON.parse(rawText); } catch { payload = null; }
@@ -5960,6 +5960,9 @@ async function readHanjinWorkOrderDoc(useCache = true): Promise<Record<string, a
   }
 }
 
+// 열람 요청을 한 인스턴스에서 합쳐 로그인/동시 새로고침 시 중복 수집을 방지합니다.
+let hanjinOrderReadSync: Promise<HanjinSyncResult> | null = null;
+
 app.get('/api/hanjin-work-orders', async (req, res) => {
   const wantsPosts = String(req.query.view || '').trim().toLowerCase() === 'posts';
   if (wantsPosts) {
@@ -5969,11 +5972,26 @@ app.get('/api/hanjin-work-orders', async (req, res) => {
       return;
     }
   }
-  const data = await readHanjinWorkOrderDoc(!wantsPosts);
+  let data = await readHanjinWorkOrderDoc(!wantsPosts);
+  let syncResult: HanjinSyncResult | null = null;
+  const configured = Boolean(String(process.env.BAND_ACCESS_TOKEN || '').trim() && String(process.env.BAND_KEY || '').trim());
+  const lastSyncMs = Date.parse(String(data?.updatedAt || ''));
+  if (wantsPosts && (!configured || !Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= 5 * 60 * 1000)) {
+    try {
+      if (!hanjinOrderReadSync) {
+        hanjinOrderReadSync = runHanjinWorkOrderSync().finally(() => { hanjinOrderReadSync = null; });
+      }
+      syncResult = await hanjinOrderReadSync;
+      hanjinOrderMetaCache = { at: 0, data: null };
+      data = await readHanjinWorkOrderDoc(false);
+    } catch {
+      syncResult = { ok: false, status: 'error', error: 'sync_failed' };
+    }
+  }
   const base = {
     ok: true,
-    configured: Boolean(data && data.configured),
-    status: String((data && data.status) || 'no_cache'),
+    configured,
+    status: !configured ? 'waiting_for_band_credentials' : String(syncResult?.status || data?.status || 'no_cache'),
     latestPostKey: String((data && data.latestPostKey) || ''),
     latestPostAtMs: Number((data && data.latestPostAtMs) || 0),
     postCount: Number((data && data.postCount) || (Array.isArray(data?.posts) ? data.posts.length : 0)),
@@ -5985,6 +6003,7 @@ app.get('/api/hanjin-work-orders', async (req, res) => {
   }
   res.json({
     ...base,
+    syncError: syncResult?.error || (data?.status === 'error' ? String(data.lastError || '') : ''),
     posts: Array.isArray(data?.posts) ? data.posts : []
   });
 });

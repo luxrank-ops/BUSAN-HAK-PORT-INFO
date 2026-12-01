@@ -3934,7 +3934,11 @@ async function loadHanjinWorkOrders(showToastOnError = false) {
             renderHanjinOrderList();
             // 열람했으므로 이 기기 기준 '확인'으로 기록합니다.
             markHanjinOrdersSeen(false);
-            if (statusEl) statusEl.textContent = "";
+            if (statusEl) statusEl.textContent = res.data.status === "waiting_for_band_credentials"
+                ? "밴드 연동 설정이 없습니다. 서버의 BAND_ACCESS_TOKEN·BAND_KEY 등록이 필요합니다. 열람 로그인만으로 밴드 계정이 연결되지는 않습니다."
+                : res.data.status === "error"
+                    ? "밴드 수집에 실패했습니다. 관리자가 밴드 API 토큰·접근 권한과 서버 연결 상태를 확인해 주세요. 기존 수집 글은 유지됩니다."
+                    : "";
             const syncedEl = document.getElementById("hanjinOrderSyncedAt");
             if (syncedEl) {
                 const syncedAt = formatHanjinOrderTime(Date.parse(String(res.data.updatedAt || "")));
@@ -4106,7 +4110,9 @@ function initHanjinWorkOrder() {
     if (hanjinOrderPollTimer) clearInterval(hanjinOrderPollTimer);
     hanjinOrderPollTimer = setInterval(() => {
         if (document.hidden) return;
-        fetchHanjinOrderMeta();
+        const modal = document.getElementById("hanjinOrderModal");
+        if (hanjinOrderUnlocked && modal && modal.style.display === "flex") loadHanjinWorkOrders();
+        else fetchHanjinOrderMeta();
     }, HANJIN_ORDER_POLL_MS);
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) fetchHanjinOrderMeta();
