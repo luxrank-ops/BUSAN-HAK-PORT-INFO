@@ -5206,6 +5206,8 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     .nan-work-stack-toggle::after,
     .nan-work-vessel-scene,
     .nan-work-smoke-puff,
+    .nan-work-stack-toggle-label,
+    .nan-work-stack-toggle-label::after,
     .nan-work-float .rain-float-card { animation: none !important; }
     .nan-work-vessel-scene { left: 50%; transform: translateX(-50%); }
     .rain-float-close { transition: none; }
@@ -5290,9 +5292,17 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     65%, 100% { transform: translateX(135%); opacity: 0; }
 }
 @keyframes nan-work-vessel-sail {
-    0% { left: -2.8rem; transform: translateY(2px); }
+    0% { left: calc(100% + 2.8rem); transform: translateY(1px); }
     50% { transform: translateY(-3px); }
-    100% { left: calc(100% + 2.8rem); transform: translateY(1px); }
+    100% { left: -2.8rem; transform: translateY(2px); }
+}
+@keyframes nan-work-label-twinkle {
+    0%, 100% { opacity: 0.92; text-shadow: 0 0 1px var(--orange-300); }
+    50% { opacity: 1; text-shadow: 0 0 7px var(--orange-500); }
+}
+@keyframes nan-work-sparkle-twinkle {
+    0%, 100% { opacity: 0.45; transform: scale(0.72) rotate(-18deg); }
+    50% { opacity: 1; transform: scale(1.15) rotate(18deg); }
 }
 @keyframes nan-work-smoke-rise {
     0% { transform: translate(0, 0) scale(0.55); opacity: 0.9; }
@@ -5319,9 +5329,9 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     background: linear-gradient(145deg, var(--card-bg), var(--orange-50));
     color: var(--orange-800);
     padding: var(--sp-10);
-    font-size: var(--fs-5);
+    font-size: var(--fs-8);
     font-weight: var(--fw-black);
-    line-height: var(--lh-6);
+    line-height: var(--lh-7);
     cursor: pointer;
     touch-action: manipulation;
     animation: nan-work-alert-pulse 2.4s ease-in-out infinite;
@@ -5382,10 +5392,22 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 .nan-work-stack-toggle-label {
     position: relative;
     z-index: 3;
+    display: inline-block;
     max-width: 100%;
     text-align: center;
     text-wrap: balance;
     text-shadow: 0 1px 0 var(--card-bg);
+    animation: nan-work-label-twinkle 1.8s ease-in-out infinite;
+}
+.nan-work-stack-toggle-label::after {
+    content: "✦";
+    position: absolute;
+    top: -0.45em;
+    right: -0.75em;
+    color: var(--yellow-400);
+    font-size: var(--fs-13);
+    text-shadow: 0 0 6px var(--yellow-300);
+    animation: nan-work-sparkle-twinkle 1.3s ease-in-out infinite;
 }
 .nan-work-stack-toggle:hover { background: linear-gradient(145deg, var(--orange-50), var(--orange-100)); }
 .nan-work-stack-toggle:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
