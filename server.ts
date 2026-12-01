@@ -5127,6 +5127,272 @@ app.get('/api/terminal-schedule', async (req, res) => {
 });
 
 // ============================================================================
+// ⚓ 난작업 모선 입항 알림 (2026-12-01 운영자 요청)
+//
+//  운영자 요청
+//   · "입항 스케줄에 난작업으로 분류된 선박이 올라오면 날씨 알림창과 같은 형태로
+//      알림창을 띄워 줘. 그만보기 되게 하고, 해당 선박 링크를 누르면
+//      라이싱 작업선박 정보의 그 선박 글로 바로 이동하게 해 줘."
+//
+//  구성
+//   1) 라이싱 작업선박 정보(Firestore `ships`)에서 난작업 모선을 읽습니다.
+//      · `nanWork == true`            (이번에 정리해 넣은 13척)
+//      · `tags` 에 '#난작업' 이 있는 글 (앞으로 근로자가 앱에서 직접 태그한 배)
+//   2) 8개 터미널 입항 스케줄을 병렬로 읽어 선박명을 정규화해 맞춥니다.
+//   3) 지금부터 N일(기본 7일) 안에 들어오는 배만 골라 오름차순으로 돌려줍니다.
+//      이미 지난 입항은 6시간까지만 남겨 오늘 새벽 입항도 볼 수 있게 합니다.
+//   4) GET /api/nan-work-alerts?days=7 → 화면(public/js/nan-work-alert.js)이 카드로 표시
+//
+//  주의
+//   · 스케줄은 기존 캐시(fetchTerminalScheduleVesselsWithMeta, 3분)를 그대로 써서
+//     터미널 사이트를 추가로 두들기지 않습니다.
+//   · 실패한 터미널은 조용히 건너뜁니다(다른 터미널 알림은 그대로 표시).
+// ============================================================================
+export const NAN_WORK_TAG = '#난작업';
+
+/** 화면(TERMINAL_SCHEDULE_LIST)과 같은 터미널 표기 — 알림 문구에 그대로 씁니다. */
+export const NAN_WORK_TERMINAL_LABELS: Record<string, string> = {
+  hjnc: '한진(HJNC)',
+  bnct: '고려(BNCT)',
+  dgt: '동원(DGT)',
+  pnc: 'PNC',
+  hpnt: 'HMM(HPNT)',
+  pnit: '국제(PNIT)',
+  bptc: '북항(BPTC)',
+  hbct: '허치슨(HBCT)'
+};
+
+/**
+ * 선박명 비교용 정규화 — 터미널 머리말([HJNC] 등)·괄호 주기·M/V 표기·공백·하이픈을 지웁니다.
+ * 예) "[HJNC] NYK DANIELLA" · "NYK-DANIELLA" · "nyk daniella" → "NYKDANIELLA"
+ */
+export function normalizeNanWorkVesselName(raw: unknown): string {
+  let text = String(raw ?? '').toUpperCase().trim();
+  if (!text) return '';
+  text = text.replace(/[\(\[].*?[\)\]]/g, ' ');
+  text = text.replace(/\b(M\/V|M\.V\.|MV|V\/S|VS)\b/g, ' ');
+  text = text.replace(/[^0-9A-Z가-힣]+/g, '');
+  return text;
+}
+
+/** 스케줄 문자열('2026-12-05 20:00')을 날짜 키와 KST epoch(ms)로 바꿉니다. */
+export function parseNanWorkScheduleTime(value: unknown): { dateKey: string; at: string; atMs: number } | null {
+  const raw = String(value ?? '').trim();
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return null;
+  const dateKey = `${m[1]}-${m[2]}-${m[3]}`;
+  const at = `${dateKey} ${m[4]}:${m[5]}`;
+  const atMs = Date.parse(`${dateKey}T${m[4]}:${m[5]}:00+09:00`);
+  if (!Number.isFinite(atMs)) return null;
+  return { dateKey, at, atMs };
+}
+
+export interface NanWorkShipRecord {
+  id: string;
+  shipName: string;
+  nanWorkClass: number | null;
+  summary: string;
+  sourceUrl: string;
+}
+
+export interface NanWorkAlert {
+  shipId: string;
+  shipName: string;
+  nanWorkClass: number | null;
+  summary: string;
+  sourceUrl: string;
+  terminal: string;
+  terminalLabel: string;
+  dateKey: string;
+  arrivalAt: string;
+  arrivalAtMs: number;
+  voyage: string;
+  berth: string;
+  status: string;
+}
+
+/**
+ * 난작업 모선 + 터미널 스케줄 → 입항 알림 목록 (순수 함수)
+ *
+ * @param ships     난작업으로 분류된 선박 글
+ * @param schedules 터미널 id → 스케줄 선박 배열
+ * @param options   nowMs(기준 시각) · horizonDays(앞으로 볼 일수) · pastGraceHours(지난 입항 유예)
+ */
+export function buildNanWorkAlerts(
+  ships: NanWorkShipRecord[],
+  schedules: Record<string, VesselScheduleItem[]> | Map<string, VesselScheduleItem[]>,
+  options: { nowMs?: number; horizonDays?: number; pastGraceHours?: number } = {}
+): NanWorkAlert[] {
+  const nowMs = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now();
+  const horizonDays = Math.min(10, Math.max(1, Number(options.horizonDays) || 7));
+  const graceHours = Math.max(0, Number(options.pastGraceHours) || 6);
+  const fromMs = nowMs - graceHours * 60 * 60 * 1000;
+  const toMs = nowMs + horizonDays * 24 * 60 * 60 * 1000;
+
+  const byName = new Map<string, NanWorkShipRecord>();
+  for (const ship of Array.isArray(ships) ? ships : []) {
+    const key = normalizeNanWorkVesselName(ship && ship.shipName);
+    if (!key || byName.has(key)) continue;
+    byName.set(key, ship);
+  }
+  if (byName.size === 0) return [];
+
+  const entries: Array<[string, VesselScheduleItem[]]> = schedules instanceof Map
+    ? Array.from(schedules.entries())
+    : Object.entries(schedules || {});
+
+  const seen = new Set<string>();
+  const alerts: NanWorkAlert[] = [];
+  for (const [terminalId, vessels] of entries) {
+    const terminal = String(terminalId || '').toLowerCase();
+    for (const vessel of Array.isArray(vessels) ? vessels : []) {
+      const match = byName.get(normalizeNanWorkVesselName(vessel && vessel.VSL_NM));
+      if (!match) continue;
+      // 입항 예정(ETB) → 실제 접안(ATA) 순으로 봅니다. 둘 다 없으면 알림하지 않습니다.
+      const when = parseNanWorkScheduleTime(vessel.ETB) || parseNanWorkScheduleTime(vessel.ATA) || parseNanWorkScheduleTime(vessel.ATC);
+      if (!when) continue;
+      if (when.atMs < fromMs || when.atMs > toMs) continue;
+      const key = `${match.id}|${when.dateKey}|${terminal}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      alerts.push({
+        shipId: match.id,
+        shipName: match.shipName,
+        nanWorkClass: match.nanWorkClass,
+        summary: match.summary,
+        sourceUrl: match.sourceUrl,
+        terminal,
+        terminalLabel: NAN_WORK_TERMINAL_LABELS[terminal] || terminal.toUpperCase(),
+        dateKey: when.dateKey,
+        arrivalAt: when.at,
+        arrivalAtMs: when.atMs,
+        voyage: String(vessel.VOY_NO || ''),
+        berth: String(vessel.BERTH_NO || ''),
+        status: String(vessel.STATUS || '')
+      });
+    }
+  }
+  alerts.sort((a, b) => (a.arrivalAtMs - b.arrivalAtMs) || a.shipName.localeCompare(b.shipName));
+  return alerts;
+}
+
+/** 글 본문의 '===== 난작업 모선' 블록에서 한 줄 요약을 뽑습니다(요약 필드가 없을 때 대비). */
+export function extractNanWorkSummaryFromFeat(feat: unknown): string {
+  const text = String(feat ?? '');
+  const marker = text.lastIndexOf('===== 난작업 모선');
+  const block = marker >= 0 ? text.slice(marker).split('\n').slice(1).join('\n') : text;
+  const lines = block
+    .split('\n')
+    .map((line) => line.replace(/^\s*[·\-*\[]\s*/, '').trim())
+    .filter(Boolean);
+  const picked = lines.find((line) => line.includes('난작업') || line.includes('모선')) || lines[0] || '';
+  return picked.replace(/^\d{4}-\d{2}-\d{2}\]?\s*/, '').slice(0, 120);
+}
+
+let nanWorkScheduleFetcherForTests: typeof fetchTerminalScheduleVesselsWithMeta | null = null;
+/** 회귀 테스트에서 터미널 사이트 대신 고정 스케줄을 주입합니다. */
+export function setNanWorkScheduleFetcherForTests(fn: typeof fetchTerminalScheduleVesselsWithMeta | null): void {
+  nanWorkScheduleFetcherForTests = fn;
+  nanWorkAlertsCache = { at: 0, key: '', payload: null };
+}
+
+let nanWorkAlertsCache: { at: number; key: string; payload: any } = { at: 0, key: '', payload: null };
+const NAN_WORK_ALERTS_TTL_MS = 60 * 1000;
+
+/** Firestore `ships` 에 저장된 난작업 모선 글(요약·출처 포함)을 읽습니다. */
+export async function loadNanWorkShips(): Promise<NanWorkShipRecord[]> {
+  const firestore = resolveServerFirestore();
+  if (!firestore) return [];
+  const records = new Map<string, NanWorkShipRecord>();
+  const queries: any[] = [];
+  try {
+    queries.push(firestore.collection('ships').where('nanWork', '==', true).limit(300));
+    queries.push(firestore.collection('ships').where('tags', 'array-contains', NAN_WORK_TAG).limit(300));
+  } catch {
+    return [];
+  }
+  for (const query of queries) {
+    try {
+      const snap = await query.get();
+      snap.forEach((doc: any) => {
+        const data = doc.data() || {};
+        if (data.deletedAt) return;
+        const shipName = String(data.shipName || data.name || data.vesselName || '').trim();
+        if (!shipName) return;
+        const klass = Number(data.nanWorkClass);
+        records.set(doc.id, {
+          id: doc.id,
+          shipName,
+          nanWorkClass: Number.isFinite(klass) && klass > 0 ? klass : null,
+          summary: String(data.nanWorkSummary || '').trim() || extractNanWorkSummaryFromFeat(data.onboardFeat || data.content || data.memo),
+          sourceUrl: String(data.nanWorkSource || '').trim()
+        });
+      });
+    } catch (error: any) {
+      console.warn('[NAN-WORK] 난작업 모선 조회 실패:', error?.message || error);
+    }
+  }
+  return Array.from(records.values());
+}
+
+app.get('/api/nan-work-alerts', async (req, res) => {
+  const days = Math.min(10, Math.max(1, Number(req.query.days) || 7));
+  const cacheKey = `days=${days}`;
+  if (nanWorkAlertsCache.payload && nanWorkAlertsCache.key === cacheKey && Date.now() - nanWorkAlertsCache.at < NAN_WORK_ALERTS_TTL_MS) {
+    res.json(nanWorkAlertsCache.payload);
+    return;
+  }
+  try {
+    const ships = await loadNanWorkShips();
+    const range = buildKstDateRange('', 0, days + 1);
+    if (ships.length === 0) {
+      const empty = {
+        ok: true,
+        from: range.startDate,
+        to: range.endDate,
+        days,
+        shipCount: 0,
+        terminalsChecked: 0,
+        alerts: []
+      };
+      nanWorkAlertsCache = { at: Date.now(), key: cacheKey, payload: empty };
+      res.json(empty);
+      return;
+    }
+
+    const fetcher = nanWorkScheduleFetcherForTests || fetchTerminalScheduleVesselsWithMeta;
+    const results = await Promise.allSettled(
+      SUPPORTED_TERMINALS.map(async (term) => ({ term, meta: await fetcher(term, range.startDate, range.endDate) }))
+    );
+    const schedules: Record<string, VesselScheduleItem[]> = {};
+    let checked = 0;
+    for (const outcome of results) {
+      if (outcome.status !== 'fulfilled') {
+        console.warn('[NAN-WORK] 터미널 스케줄 조회 실패:', outcome.reason?.message || outcome.reason);
+        continue;
+      }
+      checked += 1;
+      schedules[outcome.value.term] = outcome.value.meta.vessels || [];
+    }
+
+    const alerts = buildNanWorkAlerts(ships, schedules, { nowMs: Date.now(), horizonDays: days });
+    const payload = {
+      ok: true,
+      from: range.startDate,
+      to: range.endDate,
+      days,
+      shipCount: ships.length,
+      terminalsChecked: checked,
+      alerts
+    };
+    nanWorkAlertsCache = { at: Date.now(), key: cacheKey, payload };
+    res.json(payload);
+  } catch (error: any) {
+    res.status(500).json({ ok: false, error: error?.message || 'Failed to build nan-work alerts' });
+  }
+});
+
+// ============================================================================
 // 📋 한진 작업 오더 — 네이버 밴드 Open API 주기 수집(A안: 서버 크론)
 //
 //  운영자 요청 (2026-11-29)
