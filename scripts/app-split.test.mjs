@@ -40,6 +40,7 @@ test('전역 스크립트 파일이 모두 존재하고 HTML 에 load 순서대�
         'public/js/tab-views.js',
         'public/js/terminal-as.js',
         'public/js/domain-migration.js',
+        'public/js/overlay-guard.js',
         'public/js/rain-float.js',
         'public/js/nan-work-alert.js'
     ];

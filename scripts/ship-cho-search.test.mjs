@@ -120,7 +120,9 @@ test('getFilteredShipList 통합: 초성 검색으로 선박이 필터링된다'
         vm.runInContext(extractDeclaration(decl) + ';', context);
     }
     for (const fn of ['getHangulChosung', 'matchesShipQuery', 'getShipDisplayName',
-        'getShipMemoText', 'getShipLegacyOnshoreText', 'extractShipTags',
+        'getShipMemoText', 'getShipLegacyOnshoreText',
+        // 2026-12-01: 난작업 태그 정규화 헬퍼 (extractShipTags 가 사용)
+        'normalizeNanWorkTag', 'hasNanWorkMention', 'extractShipTags',
         'getShipSearchHaystack', 'getFilteredShipList']) {
         vm.runInContext(extractFunction(fn), context);
     }

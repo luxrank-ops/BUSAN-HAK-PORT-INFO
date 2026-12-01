@@ -176,6 +176,7 @@ const JS_LOAD_ORDER = [
   'js/terminal-as.js',
   'js/want-board.js',
   'js/domain-migration.js',
+  'js/overlay-guard.js',
   'js/rain-float.js',
   'js/nan-work-alert.js'
 ];
