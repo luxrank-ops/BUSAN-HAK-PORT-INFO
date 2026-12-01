@@ -441,7 +441,7 @@ test('마운트: 기본 접힘, 펼치면 그만보기 한 알림을 빼고 최�
     assert.equal(wrap.id, env.api.STACK_WRAP_ID);
     assert.equal(wrap.className, 'nan-work-stack');
     assert.equal(wrap.children.length, 1, '기본 접힘 상태에는 토글만 보입니다');
-    assert.match(allText(wrap.children[0]), /난작업 입항 알림 3건 · 펼쳐 보기/);
+    assert.match(allText(wrap.children[0]), /난작업 모선 입항 알림 3건 · 펼쳐 보기/);
     assert.equal(wrap.children[0].attrs['aria-expanded'], 'false');
 
     // 요약을 누르면 카드가 펼쳐지고, 다시 누르면 기본 접힘 모양으로 돌아갑니다.
