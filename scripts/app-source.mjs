@@ -27,11 +27,13 @@ export const APP_JS_FILES = [
     'public/js/terminal-as.js',
     'public/js/want-board.js',
     'public/js/domain-migration.js',
-    'public/js/rain-float.js'
+    'public/js/overlay-guard.js',
+    'public/js/rain-float.js',
+    'public/js/nan-work-alert.js'
 ];
 
 /** A-1 분리 버전 — index.html 의 ?v= 파라미터 · service-worker 캐시 버전을 함께 올려야 합니다. */
-export const APP_ASSET_VERSION = '2027.106';
+export const APP_ASSET_VERSION = '2027.109';
 
 export function readAppFile(relativePath) {
     return readFileSync(new URL(`./${relativePath}`, ROOT), 'utf8');

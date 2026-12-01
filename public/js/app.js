@@ -9771,24 +9771,58 @@ function setShipDifficulty(level) {
     });
 }
 function toggleShipFormTag(tag) {
-    const idx = selectedShipFormTags.indexOf(tag);
+    // #난작업 과 #난작업 모선 은 같은 태그로 봅니다(운영자 요청 2026-12-01).
+    const normalized = normalizeNanWorkTag(tag) || tag;
+    const idx = selectedShipFormTags.indexOf(normalized);
     if (idx >= 0) selectedShipFormTags.splice(idx, 1);
-    else selectedShipFormTags.push(tag);
+    else selectedShipFormTags.push(normalized);
     syncShipFormTagUI();
+}
+/**
+ * 난작업 표기 정규화 — '#난작업'(기존)과 '#난작업 모선'(새 표기)을 같은 태그로 묶습니다.
+ * 저장·필터·검색은 모두 '#난작업' 하나로 맞춰 기존 13척과 새 글이 어긋나지 않게 합니다.
+ */
+function normalizeNanWorkTag(tag) {
+    const raw = String(tag ?? '').trim();
+    if (!raw) return '';
+    const compact = raw.replace(/\s+/g, '').replace(/^#/, '');
+    if (compact === '난작업' || compact === '난작업모선' || compact === '난작업선박') return '#난작업';
+    return '';
+}
+/** 이 선박 글이 난작업 모선인가 — nanWork 플래그 또는 #난작업 태그 */
+function isShipNanWork(ship) {
+    if (!ship) return false;
+    if (ship.nanWork === true) return true;
+    return extractShipTags(ship).includes('#난작업');
+}
+/** 폼 체크박스·태그 칩을 같은 상태로 맞춥니다. */
+function setShipNanWorkSelection(on) {
+    const idx = selectedShipFormTags.indexOf('#난작업');
+    if (on && idx < 0) selectedShipFormTags.push('#난작업');
+    if (!on && idx >= 0) selectedShipFormTags.splice(idx, 1);
+    const box = document.getElementById('shipNanWork');
+    if (box) box.checked = !!on;
+    syncShipFormTagUI();
+}
+function onShipNanWorkToggle(on) {
+    setShipNanWorkSelection(!!on);
 }
 function syncShipFormTagUI() {
     document.querySelectorAll("#shipFormTagList [data-form-tag]").forEach(btn => {
         const tag = btn.getAttribute("data-form-tag");
-        btn.classList.toggle("active", selectedShipFormTags.includes(tag));
+        const normalized = normalizeNanWorkTag(tag) || tag;
+        btn.classList.toggle("active", selectedShipFormTags.includes(normalized));
     });
 }
 function toggleShipFilterTag(tag) {
-    const idx = activeShipFilterTags.indexOf(tag);
+    const normalized = normalizeNanWorkTag(tag) || tag;
+    const idx = activeShipFilterTags.indexOf(normalized);
     if (idx >= 0) activeShipFilterTags.splice(idx, 1);
-    else activeShipFilterTags.push(tag);
+    else activeShipFilterTags.push(normalized);
     document.querySelectorAll(".ship-filter-bar [data-filter-tag]").forEach(btn => {
         const t = btn.getAttribute("data-filter-tag");
-        btn.classList.toggle("active", activeShipFilterTags.includes(t));
+        const value = normalizeNanWorkTag(t) || t;
+        btn.classList.toggle("active", activeShipFilterTags.includes(value));
     });
     filterShips();
 }
@@ -9815,8 +9849,14 @@ function extractShipTags(ship) {
         if (heartTags.includes(`${hashed}♡`)) return `${hashed}♡`;
         return raw;
     };
+    // 난작업 모선 — nanWork 플래그 또는 '#난작업'/'#난작업 모선' 태그로 분류된 글.
+    // 저장·필터 표기는 '#난작업' 하나로 통일해 기존 13척과 새 글이 함께 걸리게 합니다.
+    const hasNanWorkFlag = ship.nanWork === true;
     if (Array.isArray(ship.tags) && ship.tags.length > 0) {
-        return [...new Set(ship.tags.map(normalizeTag).filter(Boolean))];
+        const normalized = [...new Set(ship.tags.map(normalizeTag).filter(Boolean))];
+        const nanWorkTagged = normalized.some(tag => normalizeNanWorkTag(tag) === '#난작업');
+        const rest = normalized.filter(tag => normalizeNanWorkTag(tag) !== '#난작업');
+        return (nanWorkTagged || hasNanWorkFlag) ? [...rest, '#난작업'] : rest;
     }
     const text = `${getShipDisplayName(ship)} ${getShipMemoText(ship)} ${getShipLegacyOnshoreText(ship)}`;
     const known = [
@@ -9830,11 +9870,25 @@ function extractShipTags(ship) {
     return known.filter(t => {
         // '#춘학사랑해'는 레거시 문구 '춘학사랑해콘'(기존 '#춘학 사랑해콘' 전용)과 이중 매칭되지 않게 제외
         if (t === "#춘학사랑해") return (text.includes("#춘학사랑해") || text.includes("춘학사랑해")) && !text.includes("춘학사랑해콘");
+        // 난작업은 본문에 '난작업은 아님'처럼 부정으로 적힌 글을 빼고 볼니다(운영자 요청 2026-12-01).
+        if (t === "#난작업") return hasNanWorkFlag || hasNanWorkMention(text);
         if (text.includes(t) || text.includes(t.slice(1))) return true;
         // 하트 태그는 '찬구콘'처럼 하트 없이 적힌 메모도 같은 태그로 인식
         if (t.endsWith("♡") && text.includes(t.slice(1, -1))) return true;
         return t === "#춘학 사랑해콘" && text.includes("춘학사랑해콘");
     });
+}
+/**
+ * 본문에 난작업 모선 표기가 있는가 — 명시적 표기만 인정합니다.
+ *   인정: '#난작업' 해시태그, '난작업 모선' ('#난작업 모선' 포함)
+ *   제외: 본문의 '난작업 예상'·'난작업임' 같은 작업 난이도 메모(선박 분류가 아님),
+ *         '난작업은 아님'·'난작업 모선 아님' 같은 부정 표기
+ */
+function hasNanWorkMention(text) {
+    const raw = String(text ?? '');
+    if (!raw) return false;
+    const withoutNegation = raw.replace(/난작업(?:\s*모선)?\s*(?:은|는|이|가|도|을|를)?\s*(?:아닙니다|아니에요|아니예요|아니고|아니라|아닌|아님|아니|없습니다|없음|없다|제외|해당\s*없)/g, ' ');
+    return /#\s*난작업|난작업\s*모선/.test(withoutNegation);
 }
 /* ------------------------------------------------------------------
    🚢 선박 도감 레거시(업데이트 이전 등록) 데이터 호환 헬퍼
@@ -9927,7 +9981,14 @@ async function addShipInfo() {
     const c = document.getElementById('shipOnboard').value.trim();
     const p = document.getElementById('shipPw').value.trim();
     const diff = parseInt(document.getElementById('shipDifficultyInput')?.value || '3', 10) || 3;
-    const tags = [...selectedShipFormTags];
+    // 난작업 모선 — 체크박스 또는 '#난작업'/'#난작업 모선' 태그로 선택하면 nanWork: true 로 저장합니다.
+    // (태그 표기는 '#난작업' 하나로 통일 — 기존 13척·입항 알림 API 쿼리와 같은 값)
+    const nanWorkChecked = Boolean(document.getElementById('shipNanWork')?.checked);
+    let tags = [...new Set([...selectedShipFormTags].map(tag => normalizeNanWorkTag(tag) || tag))];
+    const nanWorkTagged = tags.includes('#난작업');
+    const nanWork = nanWorkChecked || nanWorkTagged;
+    if (nanWork && !nanWorkTagged) tags.push('#난작업');
+    if (!nanWork) tags = tags.filter(tag => tag !== '#난작업');
     const f = document.getElementById('shipFileInput').files[0];
     const btn = document.getElementById('shipSubmitBtn');
     if (!n || !p) return alert("선박명과 비밀번호는 필수입니다!");
@@ -9970,6 +10031,8 @@ async function addShipInfo() {
             password: pwHash,
             difficulty: diff,
             tags: tags,
+            // 난작업 모선 여부 — 입항 알림(/api/nan-work-alerts)과 '#난작업' 필터가 이 값을 먼저 봅니다.
+            nanWork: nanWork,
             timestamp: firebase.firestore.FieldValue.serverTimestamp()
         };
         if (url) shipData.imageUrl = url;
@@ -10050,6 +10113,9 @@ function startEditShip(id, name, feat, verifiedPw = "") {
     // extractShipTags 가 게시글 태그의 하트(♡) 표기를 정규화하므로 수정 화면에서도 같은 표기로 선택됩니다.
     selectedShipFormTags = extractShipTags(shipObj);
     syncShipFormTagUI();
+    // 난작업 모선 체크박스도 저장된 상태(플래그 또는 태그)로 맞춥니다.
+    const nanWorkBox = document.getElementById('shipNanWork');
+    if (nanWorkBox) nanWorkBox.checked = isShipNanWork(shipObj);
     checkShipDuplicateInline(document.getElementById('shipName').value);
     const form = document.getElementById('shipForm');
     if (form.classList.contains('hidden')) form.classList.remove('hidden');
@@ -10069,6 +10135,8 @@ function resetShipForm() {
     setShipDifficulty(3);
     selectedShipFormTags = [];
     syncShipFormTagUI();
+    const nanWorkResetBox = document.getElementById('shipNanWork');
+    if (nanWorkResetBox) nanWorkResetBox.checked = false;
     const dupNotice = document.getElementById('shipDuplicateNotice');
     if (dupNotice) { dupNotice.innerHTML = ''; dupNotice.classList.add('hidden'); }
     document.getElementById('shipForm').classList.add('hidden');

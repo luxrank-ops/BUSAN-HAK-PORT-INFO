@@ -1265,6 +1265,26 @@
         color: var(--blue-800);
     }
     .board-priority-check input { width: 17px; height: 17px; accent-color: var(--blue-600); cursor: pointer; }
+    /* ⚓ 난작업 모선 체크박스 (선박 등록/수정 폼) — 2026-12-01 */
+    .board-nan-work-check {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--sp-8);
+        padding: var(--sp-8) var(--sp-10);
+        background: var(--orange-50);
+        border: 1.5px solid var(--orange-400);
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        font-weight: var(--fw-bold);
+        font-size: var(--fs-6);
+        line-height: var(--lh-5);
+        color: var(--orange-800);
+        word-break: keep-all;
+    }
+    .board-nan-work-check input { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; accent-color: var(--orange-600); cursor: pointer; }
+    .board-nan-work-check strong { font-weight: var(--fw-black); }
+    .board-nan-work-check code { font-size: 0.94em; font-weight: var(--fw-extrabold); background: var(--n-000); border-radius: var(--radius-sm); padding: 0 var(--sp-3); }
+    body.dark-mode .board-nan-work-check { background: var(--n-800); border-color: var(--orange-600); color: var(--orange-200); }
     .board-empty-cell { text-align: center; padding: var(--sp-16) var(--sp-10) !important; color: var(--text-sub) !important; font-weight: var(--fw-bold); font-size: var(--fs-5); }
     .archive-row-link { text-decoration: none; color: var(--blue-700); font-weight: var(--fw-extrabold); word-break: keep-all; overflow-wrap: anywhere; }
     .archive-row-actions { display: inline-flex; gap: var(--sp-4); justify-content: center; flex-wrap: wrap; }
@@ -5160,6 +5180,115 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 @media (prefers-reduced-motion: reduce) {
     .rain-float { animation: none; }
     .rain-float-close { transition: none; }
+}
+
+/* ══════════════ ⚓ 난작업 모선 입항 알림 (2026-12-01) ══════════════
+   날씨 알림(.rain-float)과 같은 카드 형태를 그대로 쓰고 색만 주황으로 바꿉니다.
+   카드는 고정 스택(.nan-work-stack) 안에서 아래에서 위로 쌓이고,
+   날씨 카드가 함께 떠 있으면 --nan-work-stack 만큼 스택을 올려 서로 덮지 않습니다. */
+.nan-work-stack {
+    position: fixed;
+    right: var(--sp-12);
+    bottom: calc(max(140px, env(safe-area-inset-bottom) + 130px) + var(--nan-work-stack, 0px));
+    width: min(330px, calc(100vw - var(--sp-24)));
+    z-index: var(--z-visitor-badge);
+    display: flex;
+    flex-direction: column-reverse; /* 먼저 온(가까운) 입항이 아래 */
+    gap: var(--sp-10);
+    pointer-events: none; /* 카드 사이 여백이 아래 화면을 막지 않게 */
+}
+.nan-work-stack > .rain-float {
+    position: static;
+    right: auto;
+    bottom: auto;
+    width: 100%;
+    pointer-events: auto;
+}
+/* 긴급 공지·잠금 모달이 떠 있는 동안만 카드 묶음을 감춥니다(닫히면 바로 다시 보임) */
+.nan-work-stack.nan-work-stack-blocked { display: none; }
+.nan-work-float .rain-float-icon { background: linear-gradient(135deg, var(--orange-600), var(--orange-800)); }
+.nan-work-float .rain-float-eyebrow { color: var(--orange-700); }
+.nan-work-float-note { color: var(--orange-800); }
+.nan-work-float-class { font-size: var(--fs-3); font-weight: var(--fw-black); color: var(--orange-700); }
+.nan-work-float .rain-float-cta { color: var(--orange-800); }
+.nan-work-float .rain-float-cta:hover { color: var(--orange-600); }
+/* 카드 하단 세 번째 줄 — 이 선박 알림 끄기 + 일부 터미널 확인 불가 */
+.nan-work-float-extra {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-6);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+.nan-work-float-mute {
+    border: none;
+    background: transparent;
+    padding: 0;
+    color: var(--text-sub);
+    font-size: var(--fs-3);
+    font-weight: var(--fw-extrabold);
+    line-height: var(--lh-4);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.nan-work-float-mute:hover { color: var(--orange-700); }
+.nan-work-float-mute:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); border-radius: var(--radius-sm); }
+.nan-work-float-partial {
+    font-size: var(--fs-2);
+    font-weight: var(--fw-extrabold);
+    color: var(--orange-700);
+    white-space: nowrap;
+}
+/* '외 N건' 접기·펼치기 · '알림 끈 선박 다시 켜기' — 스택 맨 위 한 줄 버튼 */
+.nan-work-more {
+    pointer-events: auto;
+    display: block;
+    width: 100%;
+    border: 1.5px dashed var(--orange-600);
+    border-radius: var(--radius-lg);
+    background: var(--card-bg);
+    color: var(--orange-800);
+    font-size: var(--fs-4);
+    font-weight: var(--fw-black);
+    line-height: var(--lh-4);
+    padding: var(--sp-6) var(--sp-10);
+    cursor: pointer;
+    box-shadow: var(--shadow-elev-2);
+    touch-action: manipulation;
+}
+.nan-work-more:hover { background: var(--orange-50); }
+.nan-work-more:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.nan-work-muted-bar { border-style: solid; border-color: var(--n-250); color: var(--text-sub); }
+body.dark-mode .nan-work-more { background: var(--surface-dark); color: var(--orange-200); border-color: var(--orange-400); }
+body.dark-mode .nan-work-more:hover { background: var(--n-800); }
+body.dark-mode .nan-work-float-mute { color: var(--n-250); }
+body.dark-mode .nan-work-float-partial { color: var(--orange-300); }
+body.dark-mode .nan-work-float .rain-float-eyebrow,
+body.dark-mode .nan-work-float .nan-work-float-class { color: var(--orange-300); }
+body.dark-mode .nan-work-float-note { color: var(--orange-200); }
+body.dark-mode .nan-work-float .rain-float-cta { color: var(--orange-300); }
+body.dark-mode .nan-work-float .rain-float-cta:hover { color: var(--orange-200); }
+@media (min-width: 768px) {
+    .nan-work-stack { right: var(--sp-24); }
+}
+@media screen and (orientation: landscape) and (max-height: 560px) {
+    .nan-work-stack {
+        bottom: calc(max(calc(52px + var(--sp-8)), env(safe-area-inset-bottom) + var(--sp-8)) + var(--nan-work-stack, 0px));
+        width: min(300px, calc(100vw - var(--sp-24)));
+    }
+}
+/* 알림 링크로 들어온 선박 행을 잠깐 주황으로 강조 */
+.nan-work-focus { animation: nan-work-focus-flash var(--dur-350) ease-in-out 3; }
+@keyframes nan-work-focus-flash {
+    from { background: var(--orange-100); }
+    to { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .nan-work-focus { animation: none; background: var(--orange-100); }
 }
 
 /* ================================================================

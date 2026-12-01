@@ -37,11 +37,11 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.106">
+    <link rel="stylesheet" href="./css/app.css?v=2027.109">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.106"></script>
+<script src="./js/notifications.js?v=2027.109"></script>
 <!-- 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST. 본문 파싱 전에 판정합니다. -->
-<script src="./js/legacy-cutover.js?v=2027.106"></script></head>
+<script src="./js/legacy-cutover.js?v=2027.109"></script></head>
 <body data-app-view="legacy">
 <!-- 🚫 옛 주소 서비스 종료 안내 (2026-12-01 00:00 KST ~) — 이 주소로는 앱을 쓰지 않고 정중한 안내만 보여 줍니다.
      신 주소 URL·링크·닫기 버튼은 넣지 않습니다(사용자 지시 2026-11-30). 표시 여부는 js/legacy-cutover.js 가 켭니다. -->
@@ -909,6 +909,7 @@
                 <button type="button" class="ship-tag-chip" data-filter-tag="#영구콘♡" onclick="toggleShipFilterTag('#영구콘♡')">#영구콘♡</button>
                 <button type="button" class="ship-tag-chip" data-filter-tag="#광명콘♡" onclick="toggleShipFilterTag('#광명콘♡')">#광명콘♡</button>
                 <button type="button" class="ship-tag-chip" data-filter-tag="#난작업" onclick="toggleShipFilterTag('#난작업')">#난작업</button>
+                <button type="button" class="ship-tag-chip" data-filter-tag="#난작업 모선" onclick="toggleShipFilterTag('#난작업 모선')">#난작업 모선</button>
                 <button type="button" class="ship-tag-chip" data-filter-tag="#ABD" onclick="toggleShipFilterTag('#ABD')">#ABD</button>
                 <button type="button" class="ship-tag-chip" data-filter-tag="#BD" onclick="toggleShipFilterTag('#BD')">#BD</button>
                 <button type="button" class="ship-tag-chip" data-filter-tag="#ABCD" onclick="toggleShipFilterTag('#ABCD')">#ABCD</button>
@@ -964,6 +965,10 @@
                         <button type="button" class="ship-star-btn" onclick="setShipDifficulty(5)">★5</button>
                     </div>
                 </div>
+                <label class="board-nan-work-check" id="shipNanWorkRow" for="shipNanWork">
+                    <input type="checkbox" id="shipNanWork" onchange="onShipNanWorkToggle(this.checked)">
+                    <span>⚓ <strong>난작업 모선</strong> — 체크하면 입항 전날(D-1) 오전 8시 푸시와 입항 알림창에 바로 반영되고, <code>#난작업</code> 태그가 함께 저장됩니다.</span>
+                </label>
                 <div class="board-composer-panel">
                     <div style="font-size:0.84rem; font-weight:900; color:var(--primary); margin-bottom:6px;">🏷️ 필수 장비 · 선박 특징 · 게시글 태그 (중복 선택 가능)</div>
                     <div id="shipFormTagList" style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -991,6 +996,7 @@
                         <button type="button" class="ship-tag-chip" data-form-tag="#영구콘♡" onclick="toggleShipFormTag('#영구콘♡')">#영구콘♡</button>
                         <button type="button" class="ship-tag-chip" data-form-tag="#광명콘♡" onclick="toggleShipFormTag('#광명콘♡')">#광명콘♡</button>
                         <button type="button" class="ship-tag-chip" data-form-tag="#난작업" onclick="toggleShipFormTag('#난작업')">#난작업</button>
+                        <button type="button" class="ship-tag-chip" data-form-tag="#난작업 모선" onclick="toggleShipFormTag('#난작업 모선')">#난작업 모선</button>
                         <button type="button" class="ship-tag-chip" data-form-tag="#ABD" onclick="toggleShipFormTag('#ABD')">#ABD</button>
                         <button type="button" class="ship-tag-chip" data-form-tag="#BD" onclick="toggleShipFormTag('#BD')">#BD</button>
                         <button type="button" class="ship-tag-chip" data-form-tag="#ABCD" onclick="toggleShipFormTag('#ABCD')">#ABCD</button>
@@ -2326,20 +2332,22 @@
     </div>
 </div>
 
-<script src="./js/app.js?v=2027.106"></script>
-<script src="./js/roster-engine.js?v=2027.106"></script>
+<script src="./js/app.js?v=2027.109"></script>
+<script src="./js/roster-engine.js?v=2027.109"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.106"></script>
+<script src="./js/leader-access.js?v=2027.109"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.106"></script>
+<script src="./js/ships-board.js?v=2027.109"></script>
 
-<script src="./js/tab-views.js?v=2027.106"></script>
-<script src="./js/terminal-as.js?v=2027.106"></script>
-<script src="./js/want-board.js?v=2027.106"></script>
-<script src="./js/domain-migration.js?v=2027.106"></script>
-<script src="./js/rain-float.js?v=2027.106"></script>
+<script src="./js/tab-views.js?v=2027.109"></script>
+<script src="./js/terminal-as.js?v=2027.109"></script>
+<script src="./js/want-board.js?v=2027.109"></script>
+<script src="./js/domain-migration.js?v=2027.109"></script>
+<script src="./js/overlay-guard.js?v=2027.109"></script>
+<script src="./js/rain-float.js?v=2027.109"></script>
+<script src="./js/nan-work-alert.js?v=2027.109"></script>
 </body>
 </html>
 

@@ -397,6 +397,25 @@
     }
 
     /**
+     * 카드를 화면에 붙입니다 — 긴급 공지·잠금 모달이 떠 있으면 닫힐 때까지 미룹니다.
+     * (overlay-guard.js 공용 가드 · 없으면 바로 붙입니다)
+     * @returns {boolean} 지금 붙였으면 true, 대기 예약만 했으면 false
+     */
+    function showCardWhenClear(card) {
+        var append = function () {
+            if (document.body && typeof document.body.appendChild === 'function') {
+                document.body.appendChild(card);
+            }
+        };
+        var guard = typeof window !== 'undefined' ? window.HakportOverlayGuard : null;
+        if (guard && typeof guard.waitForClear === 'function') {
+            return guard.waitForClear(append);
+        }
+        append();
+        return true;
+    }
+
+    /**
      * 예보를 조회해 오늘 알릴 날씨(비·눈·안개·강풍)가 있으면 카드를 붙입니다.
      * 실패(네트워크·8초 타임아웃·형식 이상) 시에는 조용히 아무것도 하지 않습니다.
      * 반환값(Promise)은 회귀 테스트에서 렌더 여부를 확인하는 데 씁니다.
@@ -425,10 +444,8 @@
                 var parsed = parseDailyForecast(json);
                 var card = parsed ? buildCard(parsed) : null;
                 if (!card) return null;
-                if (document.body && typeof document.body.appendChild === 'function') {
-                    document.body.appendChild(card);
-                }
-                return card;
+                // 모달이 떠 있는 동안은 미뤘다가 닫히면 붙입니다(대기 가드).
+                return showCardWhenClear(card) ? card : null;
             })
             .catch(function () { return null; }) // 조용한 실패 — 토스트·콘솔 알림 없음
             .then(function (card) {
@@ -463,6 +480,7 @@
         rainCodeLabel: weatherCodeLabel,
         parseDailyForecast: parseDailyForecast,
         buildCard: buildCard,
+        showCardWhenClear: showCardWhenClear,
         mountRainFloat: mountRainFloat
     };
 

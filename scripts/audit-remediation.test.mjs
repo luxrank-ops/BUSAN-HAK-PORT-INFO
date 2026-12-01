@@ -501,7 +501,9 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   assert.match(buildWorkerMjs, /minify:\s*true/);
   assert.match(swJs, /url\.pathname === "\/manifest\.json"/);
   // 2026-11-29: 한진 작업 오더 밴드 연동 주기 5분 변경(app.js 문구·폴링 주기 반영)으로 자산 버전을 올렸습니다.
-  assert.equal(APP_ASSET_VERSION, '2027.106');
+  // 2026-12-01: 난작업 모선 입항 알림(public/js/nan-work-alert.js) 추가(2027.106), 카드 스택 보정으로 2027.107.
+  // 2026-12-01: 난작업 보완(모달 가드 overlay-guard.js·외 N건·선박별 끄기·별칭)으로 2027.109.
+  assert.equal(APP_ASSET_VERSION, '2027.109');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });

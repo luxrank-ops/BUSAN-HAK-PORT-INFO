@@ -15,7 +15,9 @@ const appJsFiles = [
   'public/js/terminal-as.js',
   'public/js/want-board.js',
   'public/js/domain-migration.js',
-  'public/js/rain-float.js'
+  'public/js/overlay-guard.js',
+  'public/js/rain-float.js',
+  'public/js/nan-work-alert.js'
 ];
 
 const requiredFiles = [

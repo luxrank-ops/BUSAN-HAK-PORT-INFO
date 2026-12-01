@@ -25,7 +25,9 @@ function extractDeclaration(name) {
 }
 
 const SHIP_FUNCTIONS = [
-    'getShipDisplayName', 'getShipMemoText', 'getShipLegacyOnshoreText', 'toShipDate', 'extractShipTags',
+    'getShipDisplayName', 'getShipMemoText', 'getShipLegacyOnshoreText', 'toShipDate',
+    // 2026-12-01: 난작업 태그 정규화 헬퍼 (extractShipTags 가 사용)
+    'normalizeNanWorkTag', 'hasNanWorkMention', 'extractShipTags',
     'getShipSearchHaystack', 'getFilteredShipList', 'filterShips', 'escapeShipCommentHtml', 'renderShipCommentMarkup',
     'buildPaginationButtonsHtml',
     'renderShipPage', 'incrementBoardItemViewCount', 'toggleBoardRow', 'loadShipComments',
@@ -394,11 +396,13 @@ test('게시글 태그가 등록 폼·필터·검색에 연결된다', () => {
         { id: 'post1', shipName: 'CONE POST 1', onboardFeat: '찬구콘 작업', views: 0, ts: 12 },
         { id: 'post2', shipName: 'CONE POST 2', onboardFeat: '브라보콘·닭다리콘 투입', views: 0, ts: 11 },
         { id: 'post3', shipName: 'CONE POST 3', onboardFeat: '광명콘 작업', views: 0, tags: ['#광명콘'], ts: 10 },
-        { id: 'post4', shipName: 'CONE POST 4', onboardFeat: '난작업 · ABD', views: 0, ts: 9 }
+        { id: 'post4', shipName: 'CONE POST 4', onboardFeat: '#난작업 · #ABD', views: 0, ts: 9 }
     ];
     t.emit();
 
     // ② 메모에 태그를 적어도 추출되고, 하트 없이 저장된 태그도 하트 표기로 맞춰진다.
+    //    (2026-12-01: '#난작업' 은 본문의 '난작업 예상' 같은 난이도 메모와 구분하려면
+    //     해시태그·'난작업 모선' 같은 명시적 표기가 필요합니다 — POST 4 는 해시태그로 적었습니다) 
     assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post1')).includes('#찬구콘♡'));
     assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post2')).includes('#브라보콘'));
     assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post2')).includes('#닭다리콘'));
