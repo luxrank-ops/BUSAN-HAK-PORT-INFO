@@ -159,6 +159,11 @@ test('화면 코드: 개인 확인(localStorage)·새 글 알림 창·관리자 
     assert.match(appJs, /function markHanjinOrdersSeen\(/, '확인 처리 함수가 필요합니다');
     assert.match(appJs, /block\.classList\.toggle\("is-new", isNew\)/, '새 글이면 블럭이 반짝여야 합니다');
     assert.match(appJs, /hanjinOrderAlert/, '별도 알림 창을 띄워야 합니다');
+    assert.match(html, /onclick="dismissHanjinOrderAlert\(true\)">그만 보기/, '명시적으로 그만 보기 전에는 새로고침 후에도 알림이 다시 떠야 합니다');
+    assert.match(appJs, /const HANJIN_ORDER_ALERT_DISMISSED_KEY = "hanjinOrderAlertDismissedKey"/);
+    assert.match(appJs, /function maybeShowHanjinOrderAlert\(\)[\s\S]*?latest === getHanjinOrderAlertDismissedKey\(\)/, '그만 보기로 해제한 최신 글만 팝업을 숨겨야 합니다');
+    assert.match(appJs, /function dismissHanjinOrderAlert\(stopShowing = false\)[\s\S]*?if \(stopShowing\)[\s\S]*?localStorage\.setItem\(HANJIN_ORDER_ALERT_DISMISSED_KEY, latest\)/, '그만 보기 선택은 새로고침 후에도 유지되어야 합니다');
+    assert.match(appJs, /hanjinOrderAlertSnoozedKey = latest/, '일반 닫기는 이번 페이지에서만 접어 둬야 합니다');
     // 잠금: 기존 관리자 인증 체계(mode:'admin')를 그대로 씁니다.
     assert.match(appJs, /async function verifyHanjinOrderAdminPassword\([\s\S]*?mode: "admin"/, '관리자 비밀번호는 서버 인증(/api/auth-session)으로 확인해야 합니다');
     assert.match(appJs, /isAcceptedAdminPasswordHash\(digest\)/, '오프라인 폴백도 기존 관리자 해시 체계를 따라야 합니다');
