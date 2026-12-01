@@ -5164,9 +5164,25 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 
 /* ══════════════ ⚓ 난작업 모선 입항 알림 (2026-12-01) ══════════════
    날씨 알림(.rain-float)과 같은 카드 형태를 그대로 쓰고 색만 주황으로 바꿉니다.
-   날씨 카드가 함께 떠 있으면 --nan-work-stack 만큼 위로 쌓여 서로 덮지 않습니다. */
-.nan-work-float {
+   카드는 고정 스택(.nan-work-stack) 안에서 아래에서 위로 쌓이고,
+   날씨 카드가 함께 떠 있으면 --nan-work-stack 만큼 스택을 올려 서로 덮지 않습니다. */
+.nan-work-stack {
+    position: fixed;
+    right: var(--sp-12);
     bottom: calc(max(140px, env(safe-area-inset-bottom) + 130px) + var(--nan-work-stack, 0px));
+    width: min(330px, calc(100vw - var(--sp-24)));
+    z-index: var(--z-visitor-badge);
+    display: flex;
+    flex-direction: column-reverse; /* 먼저 온(가까운) 입항이 아래 */
+    gap: var(--sp-10);
+    pointer-events: none; /* 카드 사이 여백이 아래 화면을 막지 않게 */
+}
+.nan-work-stack > .rain-float {
+    position: static;
+    right: auto;
+    bottom: auto;
+    width: 100%;
+    pointer-events: auto;
 }
 .nan-work-float .rain-float-icon { background: linear-gradient(135deg, var(--orange-600), var(--orange-800)); }
 .nan-work-float .rain-float-eyebrow { color: var(--orange-700); }
@@ -5179,9 +5195,13 @@ body.dark-mode .nan-work-float .nan-work-float-class { color: var(--orange-300);
 body.dark-mode .nan-work-float-note { color: var(--orange-200); }
 body.dark-mode .nan-work-float .rain-float-cta { color: var(--orange-300); }
 body.dark-mode .nan-work-float .rain-float-cta:hover { color: var(--orange-200); }
+@media (min-width: 768px) {
+    .nan-work-stack { right: var(--sp-24); }
+}
 @media screen and (orientation: landscape) and (max-height: 560px) {
-    .nan-work-float {
+    .nan-work-stack {
         bottom: calc(max(calc(52px + var(--sp-8)), env(safe-area-inset-bottom) + var(--sp-8)) + var(--nan-work-stack, 0px));
+        width: min(300px, calc(100vw - var(--sp-24)));
     }
 }
 /* 알림 링크로 들어온 선박 행을 잠깐 주황으로 강조 */

@@ -20,9 +20,12 @@
     /* 이모티학(emotime:)과 충돌하지 않도록 학포트 전용 prefix */
     var DISMISS_PREFIX = 'hakport:nan-work-dismissed:';
     var TIMEOUT_MS = 12000;
-    /* 화면을 너무 가리지 않도록 한 번에 최대 3장까지만 띄웁니다(가까운 입항부터). */
-    var MAX_CARDS = 3;
+    /* 화면을 너무 가리지 않도록 한 번에 최대 2장까지만 띄웁니다(가까운 입항부터). */
+    var MAX_CARDS = 2;
+    var STACK_WRAP_ID = 'nanWorkStack';
     var STACK_GAP_PX = 10;
+    /* 날씨 카드는 조금 늦게 뜰 수 있어 몇 번 더 재어 봅니다(ms). */
+    var STACK_REMEASURE_MS = [300, 1200, 3000];
     var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
     var COPY = {
@@ -110,24 +113,51 @@
         if (card && typeof card.remove === 'function') card.remove();
     }
 
-    /** 이미 떠 있는 알림(날씨 카드 포함) 높이만큼 위로 쌓습니다 — 카드가 겹치지 않게. */
-    function stackedOffset() {
+    /** 난작업 카드를 담는 고정 스택 — 카드끼리는 DOM 순서와 무관하게 아래에서 위로 쌓입니다. */
+    function ensureStackWrap() {
+        var wrap = typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null;
+        if (wrap) return wrap;
+        wrap = el('div', 'nan-work-stack');
+        wrap.id = STACK_WRAP_ID;
+        if (document.body && typeof document.body.appendChild === 'function') {
+            document.body.appendChild(wrap);
+        }
+        return wrap;
+    }
+
+    /**
+     * 날씨 카드(.rain-float)가 아래에 떠 있으면 그 높이만큼 스택을 올립니다.
+     * 날씨 카드는 다른 스크립트가 늦게 붙일 수 있어 STACK_REMEASURE_MS 만큼 다시 재어 봅니다.
+     */
+    function syncWeatherOffset(wrap) {
+        if (!wrap || !wrap.style || typeof wrap.style.setProperty !== 'function') return;
         var offset = 0;
         try {
             var nodes = typeof document.querySelectorAll === 'function'
                 ? document.querySelectorAll('.rain-float')
                 : null;
-            if (!nodes) return 0;
-            for (var i = 0; i < nodes.length; i += 1) {
+            for (var i = 0; nodes && i < nodes.length; i += 1) {
                 var node = nodes[i];
+                // 우리 스택 안의 카드는 빼고, 날씨 카드 높이만 더합니다.
+                if (node && node.parentNode === wrap) continue;
                 var rect = node && typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
                 var height = rect && Number(rect.height) > 0 ? Number(rect.height) : 0;
-                offset += height + STACK_GAP_PX;
+                if (height > 0) offset += height + STACK_GAP_PX;
             }
         } catch (e) {
-            return 0;
+            offset = 0;
         }
-        return offset;
+        wrap.style.setProperty('--nan-work-stack', offset + 'px');
+    }
+
+    function scheduleWeatherOffsetSync(wrap) {
+        for (var i = 0; i < STACK_REMEASURE_MS.length; i += 1) {
+            (function (delay) {
+                try {
+                    window.setTimeout(function () { syncWeatherOffset(wrap); }, delay);
+                } catch (e) { /* 타이머 불가 환경은 무시 */ }
+            })(STACK_REMEASURE_MS[i]);
+        }
     }
 
     /** 🚢 선박 글 열기 — 라이싱 작업선박 정보 탭 → 그 선박 행 펼침 → 잠깐 강조 */
@@ -270,17 +300,17 @@
                 });
                 var picked = due.slice(0, MAX_CARDS);
                 var cards = [];
+                if (!picked.length) return cards;
+                var wrap = ensureStackWrap();
                 for (var i = 0; i < picked.length; i += 1) {
                     var card = buildCard(picked[i]);
-                    var offset = stackedOffset();
-                    if (offset > 0 && card && card.style && typeof card.style.setProperty === 'function') {
-                        card.style.setProperty('--nan-work-stack', offset + 'px');
-                    }
-                    if (document.body && typeof document.body.appendChild === 'function') {
-                        document.body.appendChild(card);
+                    if (wrap && typeof wrap.appendChild === 'function') {
+                        wrap.appendChild(card);
                     }
                     cards.push(card);
                 }
+                syncWeatherOffset(wrap);
+                scheduleWeatherOffsetSync(wrap);
                 return cards;
             })
             .catch(function () { return []; }) // 조용한 실패 — 토스트·콘솔 알림 없음
@@ -296,6 +326,7 @@
         DISMISS_PREFIX: DISMISS_PREFIX,
         TIMEOUT_MS: TIMEOUT_MS,
         MAX_CARDS: MAX_CARDS,
+        STACK_WRAP_ID: STACK_WRAP_ID,
         COPY: COPY,
         formatArrivalLabel: formatArrivalLabel,
         buildTitle: buildTitle,

@@ -407,7 +407,7 @@ test('그만보기: 선박·입항일·터미널 단위로 저장하고 그 카�
     assert.match(env.api.dismissKey(alert), /^hakport:nan-work-dismissed:/);
 });
 
-test('마운트: 그만보기 한 알림은 빼고 최대 3장만 띄운다', async () => {
+test('마운트: 그만보기 한 알림은 빼고 최대 2장만 스택에 띄운다', async () => {
     const alerts = [1, 2, 3, 4].map((n) => sampleAlert({ shipId: `s${n}`, shipName: `SHIP ${n}`, dateKey: `2026-12-0${n}`, arrivalAt: `2026-12-0${n} 10:00` }));
     const dismissed = sampleAlert({ shipId: 's2', shipName: 'SHIP 2', dateKey: '2026-12-02', arrivalAt: '2026-12-02 10:00' });
     const env = makeEnv({
@@ -416,11 +416,30 @@ test('마운트: 그만보기 한 알림은 빼고 최대 3장만 띄운다', as
     });
     assert.ok(env.api.isDismissed(dismissed));
     const cards = await env.api.mountNanWorkAlerts();
-    assert.equal(cards.length, 3);
-    assert.equal(env.appended.length, 3);
-    assert.doesNotMatch(allText(env.appended[0]) + allText(env.appended[1]) + allText(env.appended[2]), /SHIP 2/);
+    assert.equal(cards.length, 2, '한 번에 최대 2장');
+    assert.equal(env.appended.length, 1, '카드 묶음 스택 1개만 body 에 붙습니다');
+    const wrap = env.appended[0];
+    assert.equal(wrap.id, env.api.STACK_WRAP_ID);
+    assert.equal(wrap.className, 'nan-work-stack');
+    assert.equal(wrap.children.length, 2);
+    assert.doesNotMatch(allText(wrap.children[0]) + allText(wrap.children[1]), /SHIP 2/);
     assert.equal(env.fetchCalls.length, 1);
     assert.match(env.fetchCalls[0].url, /\/api\/nan-work-alerts\?days=7/);
+});
+
+test('마운트: 날씨 카드가 떠 있으면 그 높이만큼 스택을 올린다', async () => {
+    const weather = makeEl('div');
+    weather.className = 'rain-float';
+    weather.rect = { top: 0, bottom: 155, height: 155, left: 0, right: 330, width: 330 };
+    const env = makeEnv({
+        querySelectorAll: (selector) => (String(selector).includes('.rain-float') ? [weather] : []),
+        fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, alerts: [sampleAlert()] }) })
+    });
+    await env.api.mountNanWorkAlerts();
+    const wrap = env.appended[0];
+    assert.equal(wrap.style.props['--nan-work-stack'], '165px', '날씨 카드 높이 + 카드 간격');
+    // 늦게 뜨는 날씨 카드를 위해 몇 번 더 재어 봅니다
+    assert.ok(env.timers.length >= 3);
 });
 
 test('마운트: 실패·형식 이상·이미 뜬 카드가 있으면 조용히 아무것도 하지 않는다', async () => {
@@ -467,7 +486,8 @@ test('배선: index.html 로드 · 서비스워커 프리캐시 · 빌드/검증
     assert.ok(serverTs.includes("app.get('/api/nan-work-alerts'"), 'API 라우트');
     assert.ok(dailyInspection.includes("'GET /api/nan-work-alerts'"), '일일점검 API 라우트 목록');
     // 스타일은 날씨 카드와 같은 클래스를 쓰고 색만 바꾼다
-    assert.ok(css.includes('.nan-work-float {'));
+    assert.ok(css.includes('.nan-work-stack {'));
+    assert.ok(css.includes('.nan-work-stack > .rain-float {'));
     assert.ok(css.includes('--nan-work-stack'));
     assert.ok(css.includes('.nan-work-focus'));
 });
