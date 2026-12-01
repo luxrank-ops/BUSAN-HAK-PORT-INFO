@@ -5204,6 +5204,8 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     width: 100%;
     pointer-events: auto;
 }
+/* 긴급 공지·잠금 모달이 떠 있는 동안만 카드 묶음을 감춥니다(닫히면 바로 다시 보임) */
+.nan-work-stack.nan-work-stack-blocked { display: none; }
 .nan-work-float .rain-float-icon { background: linear-gradient(135deg, var(--orange-600), var(--orange-800)); }
 .nan-work-float .rain-float-eyebrow { color: var(--orange-700); }
 .nan-work-float-note { color: var(--orange-800); }
