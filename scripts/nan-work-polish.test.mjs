@@ -496,6 +496,13 @@ function alertsPayload(count) {
     return { ok: true, alerts };
 }
 
+function expandAlertStack(env) {
+    const wrap = env.appended[0];
+    const toggle = wrap && wrap.children.find((child) => child.className.includes('nan-work-stack-toggle'));
+    if (toggle && toggle.attrs['aria-expanded'] !== 'true') toggle.dispatch('click');
+    return wrap;
+}
+
 /* ───────────────────────── 화면: 모달 대기 가드 ───────────────────────── */
 
 test('대기 가드: 잠금 모달이 떠 있으면 카드를 미루고, 닫히면 그린다', async () => {
@@ -517,7 +524,8 @@ test('대기 가드: 잠금 모달이 떠 있으면 카드를 미루고, 닫히�
     assert.ok(retry && retry.ms > 0, '재시도 타이머가 예약되어야 합니다');
     retry.fn();
     assert.equal(env.appended.length, 1);
-    assert.equal(env.appended[0].children.length, 2);
+    assert.equal(env.appended[0].children.length, 1, '모달이 닫힌 뒤에도 기본 접힘 요약만 표시합니다');
+    assert.match(allText(env.appended[0].children[0]), /펼쳐 보기/);
 });
 
 test('대기 가드: 긴급 공지 플로팅 배너도 카드를 가리지 않는다(닫으면 표시)', async () => {
@@ -558,25 +566,33 @@ test('대기 가드: 모달이 없으면 곧바로 그리고, 5분이 지나도 
 
 /* ───────────────────────── 화면: 외 N건 · 알림 끄기 · 일부 터미널 ───────────────────────── */
 
-test('3건 이상이면 기본 2건 + "외 N건" — 눌러서 펼치고 접는다', async () => {
+test('기본 접힘, 펼치면 최대 2건과 외 N건 · 목록 접기/펼치기 동작', async () => {
     const env = makeEnv({
         fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(4)) })
     });
     const cards = await env.api.mountNanWorkAlerts();
-    assert.equal(cards.length, 2, '기본은 가까운 2건');
+    assert.equal(cards.length, 0, '처음에는 카드 대신 접힌 요약 버튼만 표시');
     const wrap = env.appended[0];
-    assert.equal(wrap.children.length, 3, '카드 2장 + 외 2건 버튼');
+    assert.equal(env.api.state.open, false, '초기값은 접힘');
+    assert.equal(wrap.children.length, 1);
+    assert.match(allText(wrap.children[0]), /4건 · 펼쳐 보기/);
+    assert.equal(wrap.children[0].attrs['aria-expanded'], 'false');
+
+    wrap.children[0].dispatch('click');
+    assert.equal(env.api.state.open, true);
+    assert.equal(wrap.children.length, 4, '펼치면 카드 2장 + 외 2건 + 접기 토글');
     assert.match(allText(wrap.children[2]), /외 2건/);
     assert.equal(wrap.children[2].attrs['aria-expanded'], 'false');
 
     wrap.children[2].dispatch('click');
-    assert.equal(wrap.children.length, 5, '펼치면 카드 4장 + 접기');
+    assert.equal(wrap.children.length, 6, '외 N건을 펼치면 카드 4장 + 목록 접기 + 스택 토글');
     assert.match(allText(wrap.children[4]), /접기/);
     assert.equal(wrap.children[4].attrs['aria-expanded'], 'true');
 
-    wrap.children[4].dispatch('click');
-    assert.equal(wrap.children.length, 3, '접으면 다시 2장 + 외 2건');
-    assert.match(allText(wrap.children[2]), /외 2건/);
+    wrap.children[5].dispatch('click');
+    assert.equal(env.api.state.open, false);
+    assert.equal(env.api.state.expanded, false);
+    assert.equal(wrap.children.length, 1, '접으면 다시 요약 버튼만 남습니다');
 });
 
 test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 켜기로 복원한다', async () => {
@@ -590,8 +606,8 @@ test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 �
     };
     const env = makeEnv({ fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alerts) }) });
     await env.api.mountNanWorkAlerts();
-    const wrap = env.appended[0];
-    assert.equal(wrap.children.length, 3);
+    const wrap = expandAlertStack(env);
+    assert.equal(wrap.children.length, 4, '카드 2장 + 외 1건 + 스택 토글');
 
     // 첫 카드(SM MUMBAI) 하단 '이 선박 알림 끄기'
     const firstCard = wrap.children[0];
@@ -603,7 +619,7 @@ test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 �
 
     assert.equal(env.storage.getItem('hakport:nan-work-muted-ship:s1'), 'SM MUMBAI');
     // SM MUMBAI 두 항차가 모두 사라지고 EA GATUN 1건 + '다시 켜기' 줄만 남습니다
-    assert.equal(wrap.children.length, 2);
+    assert.equal(wrap.children.length, 3, '활성 카드 + 알림 복원 줄 + 접기 토글');
     assert.equal(allText(wrap).includes('SM MUMBAI (한진(HJNC)) 입항'), false);
     const mutedBar = wrap.children[1];
     assert.match(allText(mutedBar), /다시 켜기/);
@@ -611,7 +627,7 @@ test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 �
 
     mutedBar.dispatch('click');
     assert.equal(env.storage.getItem('hakport:nan-work-muted-ship:s1'), null);
-    assert.equal(wrap.children.length, 3, '복원하면 다시 카드가 보입니다');
+    assert.equal(wrap.children.length, 4, '복원하면 카드·외 N건·스택 토글이 다시 보입니다');
     assert.match(allText(wrap), /SM MUMBAI/);
 });
 
@@ -640,7 +656,8 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     };
     const env = makeEnv({ fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload) }) });
     await env.api.mountNanWorkAlerts();
-    const card = env.appended[0].children[0];
+    const wrap = expandAlertStack(env);
+    const card = wrap.children[0];
     const extra = card.children[0].children[1].children[2];
     const partial = extra.children[1];
     assert.match(allText(partial), /일부 터미널 확인 불가/);
@@ -650,7 +667,8 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     // 정상 응답에는 그 줄이 없습니다
     const normal = makeEnv({ fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(1)) }) });
     await normal.api.mountNanWorkAlerts();
-    const normalExtra = normal.appended[0].children[0].children[0].children[1].children[2];
+    const normalWrap = expandAlertStack(normal);
+    const normalExtra = normalWrap.children[0].children[0].children[1].children[2];
     assert.equal(allText(normalExtra).includes('일부 터미널 확인 불가'), false);
 });
 
@@ -682,14 +700,14 @@ test('그만 보기(✕): 그 알림을 지우고 다음 알림을 올려 다시
         fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(3)) })
     });
     await env.api.mountNanWorkAlerts();
-    const wrap = env.appended[0];
-    assert.equal(wrap.children.length, 3, '카드 2장 + 외 1건');
+    const wrap = expandAlertStack(env);
+    assert.equal(wrap.children.length, 4, '카드 2장 + 외 1건 + 스택 토글');
     const close = wrap.children[0].children[0].children[0].children[2];
     assert.equal(close.attrs['aria-label'], '그만 보기');
     close.dispatch('click');
     assert.equal(env.storage.getItem(env.api.dismissKey(sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' }))), '1');
     // 숨어 있던 세 번째 알림이 올라와 카드가 다시 2장이 됩니다(외 1건 버튼은 사라짐)
-    assert.equal(wrap.children.length, 2);
+    assert.equal(wrap.children.length, 3, '남은 카드 2장과 목록 토글을 표시합니다');
     assert.doesNotMatch(allText(wrap), /SHIP 1/);
     assert.match(allText(wrap), /SHIP 3/);
 });

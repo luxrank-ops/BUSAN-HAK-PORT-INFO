@@ -5243,6 +5243,27 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     color: var(--orange-700);
     white-space: nowrap;
 }
+/* 난작업 알림 스택 토글 — 기본은 작은 접힘 요약 버튼만 노출 */
+.nan-work-stack-toggle {
+    pointer-events: auto;
+    align-self: flex-end;
+    max-width: 100%;
+    border: 1.5px solid var(--orange-600);
+    border-radius: var(--radius-pill);
+    background: var(--card-bg);
+    color: var(--orange-800);
+    box-shadow: var(--shadow-elev-2);
+    padding: var(--sp-6) var(--sp-12);
+    font-size: var(--fs-4);
+    font-weight: var(--fw-black);
+    line-height: var(--lh-5);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.nan-work-stack-toggle:hover { background: var(--orange-50); }
+.nan-work-stack-toggle:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+body.dark-mode .nan-work-stack-toggle { background: var(--surface-dark); color: var(--orange-200); border-color: var(--orange-400); }
+body.dark-mode .nan-work-stack-toggle:hover { background: var(--n-800); }
 /* '외 N건' 접기·펼치기 · '알림 끈 선박 다시 켜기' — 스택 맨 위 한 줄 버튼 */
 .nan-work-more {
     pointer-events: auto;

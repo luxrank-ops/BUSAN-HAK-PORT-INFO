@@ -5,7 +5,7 @@
 // ============================================================================
 /* ⚓ 난작업 모선 입항 알림 (2026-12-01 운영자 요청 · 2026-12-01 보완)
    - 입항 스케줄(/api/nan-work-alerts)에 난작업으로 분류된 배가 올라오면
-     날씨 알림창(.rain-float)과 **같은 형태·스타일**로 화면 우하단에 카드를 띄웁니다.
+     기본 접힘 요약 버튼을 화면 우하단에 표시하고, 누르면 날씨 알림창(.rain-float) 형태의 카드를 펼칩니다.
    - 내용은 심플하게: "12/05(금) 20:00 · 한진(HJNC) 입항 예정입니다." + 난작업 사유 한 줄
      + "담당자에게 확인 바랍니다." + 해당 선박 글로 바로 가는 버튼.
    - ✕(그만 보기)를 누르면 이 기기에서 그 선박·그 입항일·그 터미널 알림은 다시 뜨지 않습니다.
@@ -40,6 +40,7 @@
        가리는 요소가 떠 있는 동안은 스택을 잠시 감춥니다(닫히면 바로 다시 보입니다). */
     var VISIBILITY_WATCH_MS = 4000;
     var visibilityWatchTimer = null;
+    var stackWrap = null;
     var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
     var COPY = {
@@ -55,11 +56,13 @@
         mutedBarOne: '‘{ship}’ 알림 꺼짐 · 다시 켜기',
         more: '외 {n}건',
         collapse: '접기',
-        partial: '일부 터미널 확인 불가'
+        partial: '일부 터미널 확인 불가',
+        stackCollapsed: '⚓ 난작업 입항 알림 {n}건 · 펼쳐 보기',
+        stackExpanded: '⚓ 난작업 입항 알림 {n}건 · 접기'
     };
 
-    /* 마지막으로 받은 알림 목록과 화면 상태 — '외 N건' 펼침·알림 끄기 다시 그리기에 씁니다. */
-    var state = { alerts: [], expanded: false, partial: false, unavailable: [] };
+    /* 최초에는 접힌 상태. expanded 는 펼친 목록에서 '외 N건'까지 표시할지 여부입니다. */
+    var state = { alerts: [], open: false, expanded: false, partial: false, unavailable: [] };
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -194,9 +197,14 @@
     /** 난작업 카드를 담는 고정 스택 — 카드끼리는 DOM 순서와 무관하게 아래에서 위로 쌓입니다. */
     function ensureStackWrap() {
         var wrap = typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null;
-        if (wrap) return wrap;
+        if (wrap) {
+            stackWrap = wrap;
+            return wrap;
+        }
+        if (stackWrap) return stackWrap;
         wrap = el('div', 'nan-work-stack');
         wrap.id = STACK_WRAP_ID;
+        stackWrap = wrap;
         if (document.body && typeof document.body.appendChild === 'function') {
             document.body.appendChild(wrap);
         }
@@ -327,7 +335,7 @@
      * 가리는 요소가 있는 동안만 스택을 감춥니다(닫히면 그대로 다시 보임).
      */
     function syncStackVisibility() {
-        var wrap = typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null;
+        var wrap = (typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null) || stackWrap;
         if (!wrap || !wrap.classList || typeof wrap.classList.toggle !== 'function') return;
         wrap.classList.toggle('nan-work-stack-blocked', hasBlockingOverlay());
     }
@@ -415,6 +423,22 @@
         return labels.length ? COPY.partial + ' — ' + labels.join(', ') : COPY.partial;
     }
 
+    /** 난작업 알림 카드 스택 자체를 접거나 펼치는 토글 — 최초 상태는 접힘입니다. */
+    function buildStackToggle(activeCount) {
+        var label = (state.open ? COPY.stackExpanded : COPY.stackCollapsed)
+            .replace('{n}', String(activeCount || 0));
+        var button = el('button', 'nan-work-stack-toggle', label);
+        button.setAttribute('type', 'button');
+        button.setAttribute('aria-expanded', state.open ? 'true' : 'false');
+        button.setAttribute('aria-label', state.open ? '난작업 알림 목록 접기' : '난작업 알림 목록 펼치기');
+        button.addEventListener('click', function () {
+            state.open = !state.open;
+            state.expanded = false;
+            renderAlerts();
+        });
+        return button;
+    }
+
     /** '외 N건' 접기/펼치기 버튼 */
     function buildMoreButton(hiddenCount) {
         var label = state.expanded
@@ -444,8 +468,9 @@
 
     /**
      * 받아 둔 알림으로 스택을 다시 그립니다.
+     * - 최초 진입은 접힌 상태: 건수 요약 버튼만 표시하고 내용을 감춥니다.
+     * - 요약 버튼을 눌러 펼치면 가까운 입항 2건, '외 N건'으로 나머지를 표시합니다.
      * - 모달이 떠 있으면 아무것도 그리지 않고 [] 를 돌려줍니다(대기 가드).
-     * - 기본은 가까운 입항 2건, '외 N건'을 누르면 전부 펼칩니다.
      */
     function renderAlerts() {
         if (hasBlockingOverlay()) return [];
@@ -467,27 +492,35 @@
             active.push(alert);
         }
 
-        var wrap = typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null;
+        var wrap = (typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null) || stackWrap;
         if (!active.length && !muted.length) {
+            state.open = false;
+            state.expanded = false;
             clearStack(wrap);
             return [];
         }
         wrap = ensureStackWrap();
         clearStack(wrap);
 
-        var shown = state.expanded ? active : active.slice(0, MAX_CARDS);
-        var hidden = active.slice(shown.length);
         var cards = [];
-        for (var k = 0; k < shown.length; k += 1) {
-            var card = buildCard(shown[k]);
-            if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(card);
-            cards.push(card);
+        if (active.length && state.open) {
+            var shown = state.expanded ? active : active.slice(0, MAX_CARDS);
+            var hidden = active.slice(shown.length);
+            for (var k = 0; k < shown.length; k += 1) {
+                var card = buildCard(shown[k]);
+                if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(card);
+                cards.push(card);
+            }
+            if (hidden.length || state.expanded) {
+                if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(buildMoreButton(hidden.length));
+            }
         }
-        if (hidden.length || state.expanded) {
-            if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(buildMoreButton(hidden.length));
-        }
-        if (muted.length) {
+        if (muted.length && (state.open || !active.length)) {
             if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(buildMutedBar(muted));
+        }
+        if (active.length) {
+            // column-reverse 레이아웃에서 이 토글을 append 하여 화면 아래쪽에 고정합니다.
+            if (wrap && typeof wrap.appendChild === 'function') wrap.appendChild(buildStackToggle(active.length));
         }
         syncWeatherOffset(wrap);
         scheduleWeatherOffsetSync(wrap);
@@ -532,7 +565,11 @@
      * 반환값(Promise)은 회귀 테스트가 렌더 수를 확인하는 데 씁니다.
      */
     function mountNanWorkAlerts() {
-        var existing = typeof document.querySelector === 'function' ? document.querySelector('.nan-work-float') : null;
+        var existing = typeof document.querySelector === 'function'
+            ? (document.querySelector('.nan-work-float') || document.querySelector('.nan-work-stack-toggle'))
+            : null;
+        if (!existing && typeof document.getElementById === 'function') existing = document.getElementById(STACK_WRAP_ID);
+        if (!existing) existing = stackWrap;
         if (existing) return Promise.resolve([]);
 
         var controller = typeof AbortController === 'function' ? new AbortController() : null;

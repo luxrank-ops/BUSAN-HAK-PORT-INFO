@@ -407,7 +407,7 @@ test('그만보기: 선박·입항일·터미널 단위로 저장하고 그 카�
     assert.match(env.api.dismissKey(alert), /^hakport:nan-work-dismissed:/);
 });
 
-test('마운트: 그만보기 한 알림은 빼고 최대 2장만 스택에 띄운다', async () => {
+test('마운트: 기본 접힘, 펼치면 그만보기 한 알림을 빼고 최대 2장만 스택에 띄운다', async () => {
     const alerts = [1, 2, 3, 4].map((n) => sampleAlert({ shipId: `s${n}`, shipName: `SHIP ${n}`, dateKey: `2026-12-0${n}`, arrivalAt: `2026-12-0${n} 10:00` }));
     const dismissed = sampleAlert({ shipId: 's2', shipName: 'SHIP 2', dateKey: '2026-12-02', arrivalAt: '2026-12-02 10:00' });
     const env = makeEnv({
@@ -416,16 +416,26 @@ test('마운트: 그만보기 한 알림은 빼고 최대 2장만 스택에 띄�
     });
     assert.ok(env.api.isDismissed(dismissed));
     const cards = await env.api.mountNanWorkAlerts();
-    assert.equal(cards.length, 2, '한 번에 최대 2장');
+    assert.equal(cards.length, 0, '초기에는 카드 내용을 접어 두고 요약 버튼만 보여 줍니다');
     assert.equal(env.appended.length, 1, '카드 묶음 스택 1개만 body 에 붙습니다');
     const wrap = env.appended[0];
     assert.equal(wrap.id, env.api.STACK_WRAP_ID);
     assert.equal(wrap.className, 'nan-work-stack');
-    // 2026-12-01 보완: 3건 이상이면 카드 2장 + '외 N건' 접기 버튼 1개
-    assert.equal(wrap.children.length, 3);
-    assert.equal(cards.length, 2);
+    assert.equal(wrap.children.length, 1, '기본 접힘 상태에는 토글만 보입니다');
+    assert.match(allText(wrap.children[0]), /난작업 입항 알림 3건 · 펼쳐 보기/);
+    assert.equal(wrap.children[0].attrs['aria-expanded'], 'false');
+
+    // 요약을 누르면 카드가 펼쳐지고, 다시 누르면 기본 접힘 모양으로 돌아갑니다.
+    wrap.children[0].dispatch('click');
+    assert.equal(env.api.state.open, true);
+    const visibleCards = wrap.children.filter((child) => child.className.includes('nan-work-float'));
+    assert.equal(visibleCards.length, 2, '펼친 상태에서도 한 번에 최대 2장');
+    assert.equal(wrap.children.length, 4, '카드 2장 + 외 N건 + 접기 토글');
     assert.match(allText(wrap.children[2]), /외 1건/);
-    assert.doesNotMatch(allText(wrap.children[0]) + allText(wrap.children[1]), /SHIP 2/);
+    assert.doesNotMatch(allText(visibleCards[0]) + allText(visibleCards[1]), /SHIP 2/);
+    wrap.children[3].dispatch('click');
+    assert.equal(env.api.state.open, false);
+    assert.equal(wrap.children.length, 1, '접으면 요약 버튼만 남습니다');
     assert.equal(env.fetchCalls.length, 1);
     assert.match(env.fetchCalls[0].url, /\/api\/nan-work-alerts\?days=7/);
 });
