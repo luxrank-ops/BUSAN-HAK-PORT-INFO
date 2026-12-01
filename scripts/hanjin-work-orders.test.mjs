@@ -284,7 +284,7 @@ test('API: 메타는 본문 없이 내려주고, 본문 목록은 관리자 세�
     assert.equal(metaRes.status, 200);
     const meta = await metaRes.json();
     assert.equal(meta.ok, true);
-    assert.equal(meta.status, 'no_cache', '캐시가 없으면 no_cache 로 알려야 합니다');
+    assert.equal(meta.status, 'waiting_for_band_credentials', '서버 설정 누락은 빈 캐시와 구분해야 합니다');
     assert.equal(Object.prototype.hasOwnProperty.call(meta, 'posts'), false, '메타 응답에는 본문이 없어야 합니다');
 
     const unauthorized = await fetch(`${baseUrl}/api/hanjin-work-orders?view=posts`);
@@ -335,4 +335,44 @@ test('밴드 토큰은 저장소에 평문으로 남기지 않는다', () => {
     assert.ok(!readAppFile('server.ts').includes(`'${ADMIN_PW}'`), '서버 코드에 관리자 평문 비밀번호가 있습니다');
     assert.ok(!html.includes(`>${ADMIN_PW}<`), '화면에 관리자 평문 비밀번호가 있습니다');
     assert.ok(!crypto.createHash('sha256').update(ADMIN_PW).digest('hex').startsWith('z'), '해시 계산 확인');
+});
+
+
+test('열람 로그인: 캐시가 없으면 즉시 수집하고 5분 내 재열람은 캐시 사용', async () => {
+    await ensureServer();
+    const db = createMockDb({});
+    setFirebaseBackendOverrideForTests({ db });
+    const originalFetch = globalThis.fetch;
+    const oldToken = process.env.BAND_ACCESS_TOKEN;
+    const oldKey = process.env.BAND_KEY;
+    process.env.BAND_ACCESS_TOKEN = 'test-token';
+    process.env.BAND_KEY = 'test-band';
+    let calls = 0;
+    globalThis.fetch = async (url, options) => {
+        if (String(url).startsWith('https://openapi.band.us/')) {
+            calls++;
+            return { text: async () => JSON.stringify(bandPayload([
+                { post_key: 'new-order', content: '새 작업 오더', created_at: Date.now() }
+            ])) };
+        }
+        return originalFetch(url, options);
+    };
+    try {
+        const { token } = issueAdminSessionToken();
+        const headers = { Authorization: `Bearer ${token}` };
+        for (let i = 0; i < 2; i++) {
+            const response = await originalFetch(`${baseUrl}/api/hanjin-work-orders?view=posts`, { headers });
+            const body = await response.json();
+            assert.equal(body.status, 'ok');
+            assert.equal(body.posts[0].key, 'new-order');
+        }
+        assert.equal(calls, 1);
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (oldToken === undefined) delete process.env.BAND_ACCESS_TOKEN;
+        else process.env.BAND_ACCESS_TOKEN = oldToken;
+        if (oldKey === undefined) delete process.env.BAND_KEY;
+        else process.env.BAND_KEY = oldKey;
+        setFirebaseBackendOverrideForTests(null);
+    }
 });
