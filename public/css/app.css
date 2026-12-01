@@ -5146,6 +5146,27 @@ body.dark-mode .legacy-cutover-desc { color: var(--n-250); }
     touch-action: manipulation;
 }
 .rain-float-cta:hover { color: var(--blue-600); text-decoration: underline; }
+@keyframes weather-rain-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(4px); } }
+@keyframes weather-snow-drift { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-4px) rotate(8deg); } }
+@keyframes weather-fog-drift { 0%, 100% { transform: translateX(-3px); opacity: 0.72; } 50% { transform: translateX(3px); opacity: 1; } }
+@keyframes weather-wind-sway { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes weather-rain-glow { 0%, 100% { box-shadow: var(--shadow-elev-4); border-color: var(--blue-300); } 50% { box-shadow: 0 0 0 3px var(--blue-100), var(--shadow-elev-4); border-color: var(--blue-500); } }
+@keyframes weather-snow-glow { 0%, 100% { box-shadow: var(--shadow-elev-4); } 50% { box-shadow: 0 0 0 3px var(--blue-100), var(--shadow-elev-4); } }
+@keyframes weather-fog-glow { 0%, 100% { box-shadow: var(--shadow-elev-4); } 50% { box-shadow: 0 0 0 3px var(--n-200), var(--shadow-elev-4); } }
+@keyframes weather-wind-glow { 0%, 100% { box-shadow: var(--shadow-elev-4); } 50% { box-shadow: 0 0 0 3px var(--orange-100), var(--shadow-elev-4); } }
+@keyframes weather-storm-flash { 0%, 42%, 48%, 100% { box-shadow: var(--shadow-elev-4); border-color: var(--blue-500); } 44%, 46% { box-shadow: 0 0 0 5px var(--yellow-200), var(--shadow-elev-4); border-color: var(--yellow-400); } }
+.weather-effect-rain .rain-float-card { animation: weather-rain-glow 3s ease-in-out infinite; border-color: var(--blue-300); }
+.weather-effect-rain .rain-float-icon { animation: weather-rain-bob 1.8s ease-in-out infinite; }
+.weather-effect-snow .rain-float-card { animation: weather-snow-glow 3.8s ease-in-out infinite; border-color: var(--blue-300); }
+.weather-effect-snow .rain-float-icon { animation: weather-snow-drift 3s ease-in-out infinite; }
+.weather-effect-fog .rain-float-card { animation: weather-fog-glow 5s ease-in-out infinite; }
+.weather-effect-fog .rain-float-icon { animation: weather-fog-drift 4s ease-in-out infinite; }
+.weather-effect-wind .rain-float-card,
+.weather-effect-wind-stop .rain-float-card { animation: weather-wind-glow 2.2s ease-in-out infinite; border-color: var(--orange-300); }
+.weather-effect-wind .rain-float-icon,
+.weather-effect-wind-stop .rain-float-icon { animation: weather-wind-sway 1.4s ease-in-out infinite; transform-origin: center bottom; }
+.weather-effect-storm .rain-float-card { animation: weather-storm-flash 2.8s ease-in-out infinite; border-color: var(--blue-500); }
+.weather-effect-storm .rain-float-icon { animation: weather-rain-bob 1.2s ease-in-out infinite; }
 body.dark-mode .rain-float-card { background: var(--surface-dark); border-color: var(--border-dark); }
 body.dark-mode .rain-float-title { color: var(--n-050); }
 body.dark-mode .rain-float-detail { color: var(--n-250); }
@@ -5178,7 +5199,14 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     .rain-float-foot { padding: var(--sp-8) var(--sp-10); }
 }
 @media (prefers-reduced-motion: reduce) {
-    .rain-float { animation: none; }
+    .rain-float,
+    .rain-float-card,
+    .rain-float-icon,
+    .nan-work-stack-toggle,
+    .nan-work-stack-toggle::after,
+    .nan-work-stack-vessel,
+    .nan-work-float .rain-float-card,
+    .nan-work-float .rain-float-card::after { animation: none !important; }
     .rain-float-close { transition: none; }
 }
 
@@ -5212,6 +5240,21 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 .nan-work-float-class { font-size: var(--fs-3); font-weight: var(--fw-black); color: var(--orange-700); }
 .nan-work-float .rain-float-cta { color: var(--orange-800); }
 .nan-work-float .rain-float-cta:hover { color: var(--orange-600); }
+.nan-work-float .rain-float-card { position: relative; isolation: isolate; }
+.nan-work-float .rain-float-card::after {
+    content: "🚢";
+    position: absolute;
+    z-index: 0;
+    right: var(--sp-12);
+    bottom: var(--sp-8);
+    opacity: 0.1;
+    font-size: var(--fs-17);
+    line-height: var(--lh-1);
+    pointer-events: none;
+    animation: nan-work-vessel-bob 2.8s ease-in-out infinite;
+}
+.nan-work-float .rain-float-head,
+.nan-work-float .rain-float-foot { position: relative; z-index: 1; }
 /* 카드 하단 세 번째 줄 — 오늘 하루 그만 보기 · 이 선박 알림 끄기 + 일부 터미널 확인 불가 */
 .nan-work-float-extra {
     flex-basis: 100%;
@@ -5247,26 +5290,82 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     color: var(--orange-700);
     white-space: nowrap;
 }
-/* 난작업 알림 스택 토글 — 기본은 작은 접힘 요약 버튼만 노출 */
+/* 난작업 알림 스택 토글 — 날씨 카드의 약 60% 크기, 배경 선박과 반짝임으로 접힌 상태도 잘 보이게 */
+@keyframes nan-work-alert-pulse {
+    0%, 100% { box-shadow: var(--shadow-elev-2); border-color: var(--orange-500); }
+    50% { box-shadow: 0 0 0 5px var(--orange-100), var(--shadow-elev-4); border-color: var(--orange-700); }
+}
+@keyframes nan-work-shimmer {
+    0%, 35% { transform: translateX(-135%); opacity: 0; }
+    48% { opacity: 0.72; }
+    65%, 100% { transform: translateX(135%); opacity: 0; }
+}
+@keyframes nan-work-vessel-bob {
+    0%, 100% { transform: translateY(2px) rotate(-4deg); }
+    50% { transform: translateY(-4px) rotate(3deg); }
+}
+@keyframes nan-work-card-glow {
+    0%, 100% { box-shadow: var(--shadow-elev-4); border-color: var(--orange-300); }
+    50% { box-shadow: 0 0 0 3px var(--orange-100), var(--shadow-elev-4); border-color: var(--orange-600); }
+}
 .nan-work-stack-toggle {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    box-sizing: border-box;
     pointer-events: auto;
     align-self: flex-end;
+    width: min(198px, calc(60vw - 14.4px));
+    min-height: 90px;
     max-width: 100%;
-    border: 1.5px solid var(--orange-600);
-    border-radius: var(--radius-pill);
-    background: var(--card-bg);
+    display: grid;
+    place-items: center;
+    border: 2px solid var(--orange-600);
+    border-radius: var(--radius-xl);
+    background: linear-gradient(145deg, var(--card-bg), var(--orange-50));
     color: var(--orange-800);
-    box-shadow: var(--shadow-elev-2);
-    padding: var(--sp-6) var(--sp-12);
-    font-size: var(--fs-4);
+    padding: var(--sp-10);
+    font-size: var(--fs-5);
     font-weight: var(--fw-black);
-    line-height: var(--lh-5);
+    line-height: var(--lh-6);
     cursor: pointer;
     touch-action: manipulation;
+    animation: nan-work-alert-pulse 2.4s ease-in-out infinite;
 }
-.nan-work-stack-toggle:hover { background: var(--orange-50); }
+.nan-work-stack-toggle::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-content);
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 0 38%, var(--orange-100) 48%, transparent 58% 100%);
+    transform: translateX(-135%);
+    animation: nan-work-shimmer 4.2s ease-in-out infinite;
+}
+.nan-work-stack-vessel {
+    position: absolute;
+    z-index: 0;
+    right: var(--sp-8);
+    bottom: -0.16em;
+    opacity: 0.22;
+    font-size: var(--fs-17);
+    line-height: var(--lh-1);
+    filter: saturate(0.85);
+    animation: nan-work-vessel-bob 2.8s ease-in-out infinite;
+}
+.nan-work-stack-toggle-label {
+    position: relative;
+    z-index: 3;
+    max-width: 100%;
+    text-align: center;
+    text-wrap: balance;
+    text-shadow: 0 1px 0 var(--card-bg);
+}
+.nan-work-stack-toggle:hover { background: linear-gradient(145deg, var(--orange-50), var(--orange-100)); }
 .nan-work-stack-toggle:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
-body.dark-mode .nan-work-stack-toggle { background: var(--surface-dark); color: var(--orange-200); border-color: var(--orange-400); }
+.nan-work-float .rain-float-card { animation: nan-work-card-glow 3s ease-in-out infinite; border-width: 2px; }
+body.dark-mode .nan-work-stack-toggle { background: linear-gradient(145deg, var(--surface-dark), var(--n-800)); color: var(--orange-200); border-color: var(--orange-400); }
+body.dark-mode .nan-work-stack-toggle-label { text-shadow: 0 1px 0 var(--surface-dark); }
 body.dark-mode .nan-work-stack-toggle:hover { background: var(--n-800); }
 /* '외 N건' 접기·펼치기 · '알림 끈 선박 다시 켜기' — 스택 맨 위 한 줄 버튼 */
 .nan-work-more {

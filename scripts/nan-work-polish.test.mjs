@@ -577,6 +577,9 @@ test('기본 접힘, 펼치면 최대 2건과 외 N건 · 목록 접기/펼치�
     assert.equal(wrap.children.length, 1);
     assert.match(allText(wrap.children[0]), /4건 · 펼쳐 보기/);
     assert.equal(wrap.children[0].attrs['aria-expanded'], 'false');
+    assert.equal(wrap.children[0].children[0].className, 'nan-work-stack-vessel', '접힌 알림 뒤에 선박 장식이 있어야 합니다');
+    assert.equal(wrap.children[0].children[0].attrs['aria-hidden'], 'true');
+    assert.equal(wrap.children[0].children[1].className, 'nan-work-stack-toggle-label');
 
     wrap.children[0].dispatch('click');
     assert.equal(env.api.state.open, true);

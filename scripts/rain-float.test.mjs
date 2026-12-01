@@ -222,6 +222,22 @@ test('비 예보 응답이면 카드가 만들어지고 내용·출처·CTA 가 
     assert.equal(env.cleared.length, 1);
 });
 
+test('날씨 종류별 시각 효과 class가 현재 예보 조건에 맞게 지정된다', () => {
+    const { api } = makeEnv();
+    const cases = [
+        [{ weatherCode: 61, precipitationProbabilityMax: 80, precipitationSum: 3, windSpeedMax: 0, windGustMax: 0 }, 'weather-effect-rain'],
+        [{ weatherCode: 71, precipitationProbabilityMax: 0, precipitationSum: 0, windSpeedMax: 0, windGustMax: 0 }, 'weather-effect-snow'],
+        [{ weatherCode: 45, precipitationProbabilityMax: 0, precipitationSum: 0, windSpeedMax: 0, windGustMax: 0 }, 'weather-effect-fog'],
+        [{ weatherCode: 0, precipitationProbabilityMax: 0, precipitationSum: 0, windSpeedMax: 11, windGustMax: 0 }, 'weather-effect-wind'],
+        [{ weatherCode: 0, precipitationProbabilityMax: 0, precipitationSum: 0, windSpeedMax: 16, windGustMax: 0 }, 'weather-effect-wind-stop'],
+        [{ weatherCode: 95, precipitationProbabilityMax: 0, precipitationSum: 0, windSpeedMax: 0, windGustMax: 0 }, 'weather-effect-storm']
+    ];
+    for (const [forecast, effectClass] of cases) {
+        const card = api.buildCard(forecast);
+        assert.ok(card.className.includes(effectClass), `${effectClass} class가 빠졌습니다`);
+    }
+});
+
 test('✕ 로 닫으면 KST 오늘 키를 저장하고 카드를 제거한다(다음 날 재확인)', async () => {
     const env = makeEnv();
     const card = await env.api.mountRainFloat();
@@ -471,6 +487,14 @@ test('카드 스타일은 디자인 토큰만 참조하고 다크모드·모션�
     const landscapeRule = block.slice(block.indexOf('(orientation: landscape) and (max-height: 560px)'));
     assert.match(landscapeRule, /bottom: max\(calc\(52px \+ var\(--sp-8\)\)/);
     assert.match(block, /rain-float-wind/);
+    for (const condition of ['rain', 'snow', 'fog', 'wind', 'wind-stop', 'storm']) {
+        assert.match(block, new RegExp('weather-effect-' + condition + '[\\s\\S]*?animation:'));
+    }
+    assert.match(block, /@keyframes weather-rain-glow/);
+    assert.match(block, /@keyframes weather-snow-drift/);
+    assert.match(block, /@keyframes weather-fog-drift/);
+    assert.match(block, /@keyframes weather-wind-sway/);
+    assert.match(block, /@keyframes weather-storm-flash/);
     // 안전 공지(긴급 공지 패널·다시 보기 버튼)는 예보 카드보다 위 레이어여야 합니다.
     const reopenRule = css.slice(css.indexOf('.emergency-float-reopen {'), css.indexOf('.emergency-admin-state {'));
     assert.match(reopenRule, /z-index: var\(--z-modal\)/);
