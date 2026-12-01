@@ -523,6 +523,11 @@ test('배선: index.html 로드 · 서비스워커 프리캐시 · 빌드/검증
     assert.ok(css.includes('--nan-work-stack'));
     assert.match(css, /\.nan-work-stack-toggle\s*\{[^}]*width:\s*min\(198px,\s*calc\(60vw - 14\.4px\)\)[^}]*min-height:\s*90px/);
     assert.match(css, /\.nan-work-stack-toggle::after[\s\S]*?nan-work-shimmer/);
+    assert.match(css, /\.nan-work-stack-toggle\s*\{[^}]*font-size:\s*var\(--fs-8\)/, '접힌 알림 문구를 더 크게 보여 줍니다');
+    assert.match(css, /\.nan-work-stack-toggle-label\s*\{[^}]*nan-work-label-twinkle/);
+    assert.match(css, /\.nan-work-stack-toggle-label::after[\s\S]*?nan-work-sparkle-twinkle/);
+    assert.match(css, /@keyframes nan-work-vessel-sail\s*\{\s*0%\s*\{\s*left:\s*calc\(100% \+ 2\.8rem\)/);
+    assert.match(css, /@keyframes nan-work-vessel-sail[\s\S]*?100%\s*\{\s*left:\s*-2\.8rem/);
     assert.match(css, /\.nan-work-vessel-scene[\s\S]*?nan-work-vessel-sail/);
     assert.match(css, /\.nan-work-smoke-puff[\s\S]*?nan-work-smoke-rise/);
     assert.match(css, /\.nan-work-float \.rain-float-card\s*\{[^}]*nan-work-card-glow/);
