@@ -5204,9 +5204,10 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     .rain-float-icon,
     .nan-work-stack-toggle,
     .nan-work-stack-toggle::after,
-    .nan-work-stack-vessel,
-    .nan-work-float .rain-float-card,
-    .nan-work-float .rain-float-card::after { animation: none !important; }
+    .nan-work-vessel-scene,
+    .nan-work-smoke-puff,
+    .nan-work-float .rain-float-card { animation: none !important; }
+    .nan-work-vessel-scene { left: 50%; transform: translateX(-50%); }
     .rain-float-close { transition: none; }
 }
 
@@ -5241,18 +5242,6 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 .nan-work-float .rain-float-cta { color: var(--orange-800); }
 .nan-work-float .rain-float-cta:hover { color: var(--orange-600); }
 .nan-work-float .rain-float-card { position: relative; isolation: isolate; }
-.nan-work-float .rain-float-card::after {
-    content: "🚢";
-    position: absolute;
-    z-index: 0;
-    right: var(--sp-12);
-    bottom: var(--sp-8);
-    opacity: 0.1;
-    font-size: var(--fs-17);
-    line-height: var(--lh-1);
-    pointer-events: none;
-    animation: nan-work-vessel-bob 2.8s ease-in-out infinite;
-}
 .nan-work-float .rain-float-head,
 .nan-work-float .rain-float-foot { position: relative; z-index: 1; }
 /* 카드 하단 세 번째 줄 — 오늘 하루 그만 보기 · 이 선박 알림 끄기 + 일부 터미널 확인 불가 */
@@ -5300,9 +5289,14 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     48% { opacity: 0.72; }
     65%, 100% { transform: translateX(135%); opacity: 0; }
 }
-@keyframes nan-work-vessel-bob {
-    0%, 100% { transform: translateY(2px) rotate(-4deg); }
-    50% { transform: translateY(-4px) rotate(3deg); }
+@keyframes nan-work-vessel-sail {
+    0% { left: -2.8rem; transform: translateY(2px); }
+    50% { transform: translateY(-3px); }
+    100% { left: calc(100% + 2.8rem); transform: translateY(1px); }
+}
+@keyframes nan-work-smoke-rise {
+    0% { transform: translate(0, 0) scale(0.55); opacity: 0.9; }
+    100% { transform: translate(-0.25em, -1.05em) scale(1.45); opacity: 0; }
 }
 @keyframes nan-work-card-glow {
     0%, 100% { box-shadow: var(--shadow-elev-4); border-color: var(--orange-300); }
@@ -5342,17 +5336,49 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     transform: translateX(-135%);
     animation: nan-work-shimmer 4.2s ease-in-out infinite;
 }
-.nan-work-stack-vessel {
+.nan-work-vessel-scene {
     position: absolute;
     z-index: 0;
-    right: var(--sp-8);
-    bottom: -0.16em;
-    opacity: 0.22;
+    left: -2.8rem;
+    bottom: var(--sp-6);
+    width: 2.4rem;
+    height: 2.7rem;
+    opacity: 0.96;
     font-size: var(--fs-17);
     line-height: var(--lh-1);
-    filter: saturate(0.85);
-    animation: nan-work-vessel-bob 2.8s ease-in-out infinite;
+    pointer-events: none;
+    animation: nan-work-vessel-sail 9s linear infinite;
 }
+.nan-work-ship {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    z-index: 1;
+    display: block;
+    font-size: var(--fs-17);
+    line-height: var(--lh-1);
+    filter: drop-shadow(var(--shadow-elev-2));
+}
+.nan-work-smoke {
+    position: absolute;
+    left: 0.62rem;
+    bottom: 1.35rem;
+    width: 0.8rem;
+    height: 0.7rem;
+}
+.nan-work-smoke-puff {
+    position: absolute;
+    bottom: 0;
+    left: 0.08rem;
+    width: 0.34rem;
+    height: 0.34rem;
+    border-radius: var(--radius-circle);
+    background: var(--n-350);
+    filter: blur(1px);
+    opacity: 0;
+    animation: nan-work-smoke-rise 1.8s ease-out infinite;
+}
+.nan-work-smoke-puff-two { left: 0.38rem; animation-delay: 0.85s; }
 .nan-work-stack-toggle-label {
     position: relative;
     z-index: 3;

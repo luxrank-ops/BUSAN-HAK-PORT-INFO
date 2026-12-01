@@ -435,6 +435,7 @@
         }
         foot.appendChild(extra);
 
+        box.appendChild(buildVesselScene('nan-work-card-vessel'));
         box.appendChild(head);
         box.appendChild(foot);
         card.appendChild(box);
@@ -454,12 +455,22 @@
     }
 
     /** 난작업 알림 카드 스택 자체를 접거나 펼치는 토글 — 최초 상태는 접힘입니다. */
+    function buildVesselScene(className) {
+        var scene = el('span', className + ' nan-work-vessel-scene');
+        scene.setAttribute('aria-hidden', 'true');
+        var smoke = el('span', 'nan-work-smoke');
+        smoke.appendChild(el('span', 'nan-work-smoke-puff nan-work-smoke-puff-one'));
+        smoke.appendChild(el('span', 'nan-work-smoke-puff nan-work-smoke-puff-two'));
+        scene.appendChild(smoke);
+        scene.appendChild(el('span', 'nan-work-ship', '🚢'));
+        return scene;
+    }
+
     function buildStackToggle(activeCount) {
         var label = (state.open ? COPY.stackExpanded : COPY.stackCollapsed)
             .replace('{n}', String(activeCount || 0));
         var button = el('button', 'nan-work-stack-toggle');
-        var vessel = el('span', 'nan-work-stack-vessel', '🚢');
-        vessel.setAttribute('aria-hidden', 'true');
+        var vessel = buildVesselScene('nan-work-stack-vessel');
         var labelNode = el('span', 'nan-work-stack-toggle-label', label);
         button.appendChild(vessel);
         button.appendChild(labelNode);

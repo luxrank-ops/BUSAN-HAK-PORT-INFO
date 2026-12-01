@@ -577,7 +577,8 @@ test('기본 접힘, 펼치면 최대 2건과 외 N건 · 목록 접기/펼치�
     assert.equal(wrap.children.length, 1);
     assert.match(allText(wrap.children[0]), /4건 · 펼쳐 보기/);
     assert.equal(wrap.children[0].attrs['aria-expanded'], 'false');
-    assert.equal(wrap.children[0].children[0].className, 'nan-work-stack-vessel', '접힌 알림 뒤에 선박 장식이 있어야 합니다');
+    assert.match(wrap.children[0].children[0].className, /nan-work-stack-vessel nan-work-vessel-scene/, '접힌 알림에 좌우로 움직이는 선박 장식이 있어야 합니다');
+    assert.equal(wrap.children[0].children[0].children[0].children.length, 2, '굴뚝에서 연기가 나와야 합니다');
     assert.equal(wrap.children[0].children[0].attrs['aria-hidden'], 'true');
     assert.equal(wrap.children[0].children[1].className, 'nan-work-stack-toggle-label');
 
@@ -614,7 +615,7 @@ test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 �
 
     // 첫 카드(SM MUMBAI) 하단 '이 선박 알림 끄기'
     const firstCard = wrap.children[0];
-    const foot = firstCard.children[0].children[1];
+    const foot = firstCard.children[0].children[2];
     const extra = foot.children[2];
     const mute = extra.children[1];
     assert.match(allText(mute), /이 선박 알림 끄기/);
@@ -661,7 +662,7 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     await env.api.mountNanWorkAlerts();
     const wrap = expandAlertStack(env);
     const card = wrap.children[0];
-    const extra = card.children[0].children[1].children[2];
+    const extra = card.children[0].children[2].children[2];
     const partial = extra.children[2];
     assert.match(allText(partial), /일부 터미널 확인 불가/);
     assert.match(partial.attrs.title, /동원\(DGT\)/);
@@ -671,7 +672,7 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     const normal = makeEnv({ fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(1)) }) });
     await normal.api.mountNanWorkAlerts();
     const normalWrap = expandAlertStack(normal);
-    const normalExtra = normalWrap.children[0].children[0].children[1].children[2];
+    const normalExtra = normalWrap.children[0].children[0].children[2].children[2];
     assert.equal(allText(normalExtra).includes('일부 터미널 확인 불가'), false);
 });
 
@@ -705,7 +706,7 @@ test('오늘 하루 그만 보기: 해당 알림을 빼고 다음 알림을 올�
     await env.api.mountNanWorkAlerts();
     const wrap = expandAlertStack(env);
     assert.equal(wrap.children.length, 4, '카드 2장 + 외 1건 + 스택 토글');
-    const dismissToday = wrap.children[0].children[0].children[1].children[2].children[0];
+    const dismissToday = wrap.children[0].children[0].children[2].children[2].children[0];
     assert.equal(dismissToday.textContent, '오늘 하루 그만 보기');
     const alert = sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' });
     dismissToday.dispatch('click');
@@ -723,7 +724,7 @@ test('창 닫기(X): 이번 화면에서는 카드를 숨기되 영구 그만 �
     await env.api.mountNanWorkAlerts();
     const wrap = expandAlertStack(env);
     const card = wrap.children[0];
-    const close = card.children[0].children[0].children[2];
+    const close = card.children[0].children[1].children[2];
     assert.equal(close.attrs['aria-label'], '창 닫기');
     close.dispatch('click');
     assert.equal(env.storage.getItem(env.api.dismissKey(sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' }))), null);
