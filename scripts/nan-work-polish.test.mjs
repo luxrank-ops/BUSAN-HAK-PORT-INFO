@@ -654,6 +654,29 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     assert.equal(allText(normalExtra).includes('일부 터미널 확인 불가'), false);
 });
 
+test('카드를 그린 뒤 긴급 공지가 늦게 떠도 겹치지 않는다(스택 숨김 → 닫으면 다시 표시)', async () => {
+    const modal = makeEl('div');
+    modal.className = 'modal-overlay';
+    modal.style.display = 'none';
+    const env = makeEnv({
+        modals: { workLogPinModal: modal },
+        fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(1)) })
+    });
+    await env.api.mountNanWorkAlerts();
+    const wrap = env.appended[0];
+    assert.equal(wrap.children.length, 1);
+    assert.equal(wrap.classList.contains('nan-work-stack-blocked'), false, '모달이 없으면 그대로 보입니다');
+
+    modal.style.display = 'flex';
+    env.api.syncStackVisibility();
+    assert.equal(wrap.classList.contains('nan-work-stack-blocked'), true, '모달이 떠 있으면 감춥니다');
+
+    modal.style.display = 'none';
+    env.api.syncStackVisibility();
+    assert.equal(wrap.classList.contains('nan-work-stack-blocked'), false, '모달을 닫으면 바로 다시 보입니다');
+    assert.equal(wrap.children.length, 1, '감출 때 카드를 지우지는 않습니다');
+});
+
 /* ───────────────────────── 화면: 태그 정합성 (app.js) ───────────────────────── */
 
 function setupShipTags() {

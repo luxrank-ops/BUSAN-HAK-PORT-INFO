@@ -36,6 +36,10 @@
     /* 모달 대기 가드 폴백 — overlay-guard.js 가 없을 때만 씁니다. */
     var DEFER_DELAY_MS = 2500;
     var MAX_DEFER_ATTEMPTS = 120;
+    /* 카드를 그린 뒤에 모달·긴급 공지가 늦게 뜨는 경우를 4초마다 다시 보고,
+       가리는 요소가 떠 있는 동안은 스택을 잠시 감춥니다(닫히면 바로 다시 보입니다). */
+    var VISIBILITY_WATCH_MS = 4000;
+    var visibilityWatchTimer = null;
     var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
     var COPY = {
@@ -318,6 +322,24 @@
         return false;
     }
 
+    /**
+     * 스택 표시 상태 동기화 — 카드를 그린 뒤에 긴급 공지·모달이 늦게 떠도 겹치지 않게,
+     * 가리는 요소가 있는 동안만 스택을 감춥니다(닫히면 그대로 다시 보임).
+     */
+    function syncStackVisibility() {
+        var wrap = typeof document.getElementById === 'function' ? document.getElementById(STACK_WRAP_ID) : null;
+        if (!wrap || !wrap.classList || typeof wrap.classList.toggle !== 'function') return;
+        wrap.classList.toggle('nan-work-stack-blocked', hasBlockingOverlay());
+    }
+
+    function startStackVisibilityWatch() {
+        if (visibilityWatchTimer !== null) return;
+        if (typeof window.setInterval !== 'function') return;
+        try {
+            visibilityWatchTimer = window.setInterval(syncStackVisibility, VISIBILITY_WATCH_MS);
+        } catch (e) { /* 타이머 불가 환경은 무시 */ }
+    }
+
     function buildCard(alert) {
         var card = el('div', 'rain-float nan-work-float');
         card.setAttribute('role', 'status');
@@ -465,6 +487,8 @@
         }
         syncWeatherOffset(wrap);
         scheduleWeatherOffsetSync(wrap);
+        syncStackVisibility();
+        startStackVisibilityWatch();
         return cards;
     }
 
@@ -559,6 +583,7 @@
         muteShip: muteShip,
         unmuteShips: unmuteShips,
         hasBlockingOverlay: hasBlockingOverlay,
+        syncStackVisibility: syncStackVisibility,
         describeUnavailableTerminals: describeUnavailableTerminals,
         parseAlertsPayload: parseAlertsPayload,
         parseAlertsMeta: parseAlertsMeta,
