@@ -457,7 +457,12 @@
     function buildStackToggle(activeCount) {
         var label = (state.open ? COPY.stackExpanded : COPY.stackCollapsed)
             .replace('{n}', String(activeCount || 0));
-        var button = el('button', 'nan-work-stack-toggle', label);
+        var button = el('button', 'nan-work-stack-toggle');
+        var vessel = el('span', 'nan-work-stack-vessel', '🚢');
+        vessel.setAttribute('aria-hidden', 'true');
+        var labelNode = el('span', 'nan-work-stack-toggle-label', label);
+        button.appendChild(vessel);
+        button.appendChild(labelNode);
         button.setAttribute('type', 'button');
         button.setAttribute('aria-expanded', state.open ? 'true' : 'false');
         button.setAttribute('aria-label', state.open ? '난작업 알림 목록 접기' : '난작업 알림 목록 펼치기');

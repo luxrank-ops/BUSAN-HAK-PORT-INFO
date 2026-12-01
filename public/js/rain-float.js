@@ -345,7 +345,9 @@
         if (!assessment) return null;
         var kindCopy = KIND_COPY[assessment.kind];
 
-        var card = el('div', 'rain-float');
+        var effect = assessment.kind === 'windStop' ? 'wind-stop' : assessment.kind;
+        if ([95, 96, 99].indexOf(forecast && forecast.weatherCode) >= 0) effect = 'storm';
+        var card = el('div', 'rain-float weather-effect-' + effect);
         card.setAttribute('role', 'status');
         card.setAttribute('aria-live', 'polite');
         card.setAttribute('aria-label', kindCopy.aria);

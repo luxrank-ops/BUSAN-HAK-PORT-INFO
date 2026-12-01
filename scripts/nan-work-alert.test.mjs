@@ -518,5 +518,10 @@ test('배선: index.html 로드 · 서비스워커 프리캐시 · 빌드/검증
     assert.ok(css.includes('.nan-work-stack {'));
     assert.ok(css.includes('.nan-work-stack > .rain-float {'));
     assert.ok(css.includes('--nan-work-stack'));
+    assert.match(css, /\.nan-work-stack-toggle\s*\{[^}]*width:\s*min\(198px,\s*calc\(60vw - 14\.4px\)\)[^}]*min-height:\s*90px/);
+    assert.match(css, /\.nan-work-stack-toggle::after[\s\S]*?nan-work-shimmer/);
+    assert.match(css, /\.nan-work-stack-vessel[\s\S]*?nan-work-vessel-bob/);
+    assert.match(css, /\.nan-work-float \.rain-float-card\s*\{[^}]*nan-work-card-glow/);
+    assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*?nan-work-stack-toggle/);
     assert.ok(css.includes('.nan-work-focus'));
 });
