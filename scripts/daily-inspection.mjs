@@ -118,6 +118,7 @@ const EXPECTED_API_ROUTES = [
   'GET /api/admin-stats',
   'GET /api/hjnc-schedule',
   'GET /api/terminal-schedule',
+  'GET /api/nan-work-alerts',
   'GET /api/cron/schedule-watch',
   'GET /api/cron/daily-cleanup',
   'GET /api/cron/weekly-backup',

@@ -5162,6 +5162,38 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     .rain-float-close { transition: none; }
 }
 
+/* ══════════════ ⚓ 난작업 모선 입항 알림 (2026-12-01) ══════════════
+   날씨 알림(.rain-float)과 같은 카드 형태를 그대로 쓰고 색만 주황으로 바꿉니다.
+   날씨 카드가 함께 떠 있으면 --nan-work-stack 만큼 위로 쌓여 서로 덮지 않습니다. */
+.nan-work-float {
+    bottom: calc(max(140px, env(safe-area-inset-bottom) + 130px) + var(--nan-work-stack, 0px));
+}
+.nan-work-float .rain-float-icon { background: linear-gradient(135deg, var(--orange-600), var(--orange-800)); }
+.nan-work-float .rain-float-eyebrow { color: var(--orange-700); }
+.nan-work-float-note { color: var(--orange-800); }
+.nan-work-float-class { font-size: var(--fs-3); font-weight: var(--fw-black); color: var(--orange-700); }
+.nan-work-float .rain-float-cta { color: var(--orange-800); }
+.nan-work-float .rain-float-cta:hover { color: var(--orange-600); }
+body.dark-mode .nan-work-float .rain-float-eyebrow,
+body.dark-mode .nan-work-float .nan-work-float-class { color: var(--orange-300); }
+body.dark-mode .nan-work-float-note { color: var(--orange-200); }
+body.dark-mode .nan-work-float .rain-float-cta { color: var(--orange-300); }
+body.dark-mode .nan-work-float .rain-float-cta:hover { color: var(--orange-200); }
+@media screen and (orientation: landscape) and (max-height: 560px) {
+    .nan-work-float {
+        bottom: calc(max(calc(52px + var(--sp-8)), env(safe-area-inset-bottom) + var(--sp-8)) + var(--nan-work-stack, 0px));
+    }
+}
+/* 알림 링크로 들어온 선박 행을 잠깐 주황으로 강조 */
+.nan-work-focus { animation: nan-work-focus-flash var(--dur-350) ease-in-out 3; }
+@keyframes nan-work-focus-flash {
+    from { background: var(--orange-100); }
+    to { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .nan-work-focus { animation: none; background: var(--orange-100); }
+}
+
 /* ================================================================
    📋 한진 작업 오더 (2026-11-29)
    - 3항업 한진 영역: 식단 · 셔틀 시간표를 같은 줄 2열로 축소 배치
