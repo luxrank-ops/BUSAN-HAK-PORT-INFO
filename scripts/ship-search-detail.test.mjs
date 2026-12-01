@@ -379,8 +379,8 @@ test('필수 장비 신규 콘 태그(외줄콘/더블콘/주먹콘/손가락콘
 });
 
 
-test('게시글 태그(찬구콘·수열콘·브라보콘·월드콘·닭다리콘·개콘·영구콘·광명콘)가 등록 폼·필터·검색에 연결된다', () => {
-    const NEW_TAGS = ['#찬구콘♡', '#수열콘♡', '#브라보콘', '#월드콘', '#닭다리콘', '#개콘', '#영구콘♡', '#광명콘♡'];
+test('게시글 태그가 등록 폼·필터·검색에 연결된다', () => {
+    const NEW_TAGS = ['#찬구콘♡', '#수열콘♡', '#브라보콘', '#월드콘', '#닭다리콘', '#개콘', '#영구콘♡', '#광명콘♡', '#난작업', '#ABD', '#BD', '#ABCD', '#유압배', '#마루턴버클', '#작은브릿지', '#엽전싱글싱글', '#엽전페달세개', '#엽전싱글따블', '#전베이롱바'];
 
     // ① 신규 등록 폼과 빠른 필터 양쪽에 태그 버튼이 있어야 한다.
     NEW_TAGS.forEach(tag => {
@@ -393,7 +393,8 @@ test('게시글 태그(찬구콘·수열콘·브라보콘·월드콘·닭다리�
         ...t.docs,
         { id: 'post1', shipName: 'CONE POST 1', onboardFeat: '찬구콘 작업', views: 0, ts: 12 },
         { id: 'post2', shipName: 'CONE POST 2', onboardFeat: '브라보콘·닭다리콘 투입', views: 0, ts: 11 },
-        { id: 'post3', shipName: 'CONE POST 3', onboardFeat: '광명콘 작업', views: 0, tags: ['#광명콘'], ts: 10 }
+        { id: 'post3', shipName: 'CONE POST 3', onboardFeat: '광명콘 작업', views: 0, tags: ['#광명콘'], ts: 10 },
+        { id: 'post4', shipName: 'CONE POST 4', onboardFeat: '난작업 · ABD', views: 0, ts: 9 }
     ];
     t.emit();
 
@@ -403,6 +404,8 @@ test('게시글 태그(찬구콘·수열콘·브라보콘·월드콘·닭다리�
     assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post2')).includes('#닭다리콘'));
     assert.deepEqual([...t.context.extractShipTags({ tags: ['#광명콘'] })], ['#광명콘♡']);
     assert.deepEqual([...t.context.extractShipTags({ tags: ['#수열콘'] })], ['#수열콘♡']);
+    assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post4')).includes('#난작업'));
+    assert.ok(t.context.extractShipTags(t.docs.find(d => d.id === 'post4')).includes('#ABD'));
 
     // ③ 태그 필터: 메모에서 추출한 태그·하트 없는 저장 태그 모두 같은 필터로 잡힌다.
     vm.runInContext('activeShipFilterTags = ["#찬구콘♡"];', t.context);
@@ -412,6 +415,10 @@ test('게시글 태그(찬구콘·수열콘·브라보콘·월드콘·닭다리�
     vm.runInContext('activeShipFilterTags = ["#광명콘♡"];', t.context);
     t.context.filterShips();
     assert.deepEqual(t.rowsShown(), ['s-post3']);
+
+    vm.runInContext('activeShipFilterTags = ["#ABD"];', t.context);
+    t.context.filterShips();
+    assert.deepEqual(t.rowsShown(), ['s-post4']);
 
     // ④ 검색어: 하트를 빼고 '찬구콘' 만 입력해도 찾을 수 있다.
     vm.runInContext('activeShipFilterTags = [];', t.context);
