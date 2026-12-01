@@ -58,8 +58,8 @@
         more: '외 {n}건',
         collapse: '접기',
         partial: '일부 터미널 확인 불가',
-        stackCollapsed: '⚓ 난작업 입항 알림 {n}건 · 펼쳐 보기',
-        stackExpanded: '⚓ 난작업 입항 알림 {n}건 · 접기'
+        stackCollapsed: '⚓ 난작업 모선 입항 알림 {n}건 · 펼쳐 보기',
+        stackExpanded: '⚓ 난작업 모선 입항 알림 {n}건 · 접기'
     };
 
     /* 최초에는 접힌 상태. expanded 는 펼친 목록에서 '외 N건'까지 표시할지 여부입니다. */
