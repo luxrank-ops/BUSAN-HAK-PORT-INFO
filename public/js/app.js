@@ -3732,14 +3732,17 @@ async function loadHjncMealImage() {
    · 잠금: 열람 시 관리자 비밀번호(기존 관리자 비번 + 공통 마스터)를 서버(/api/auth-session)로 확인합니다.
    · 새 글: 서버 크론이 밴드 글을 모아 캐시하면, 이 기기에서 아직 확인하지 않은 글이 있을 때
            블럭이 반짝이고(NEW 배지) 별도 알림 창이 뜹니다.
-   · 개인 확인: '확인'을 누르면 이 기기의 localStorage 에 마지막으로 확인한 글 키를 저장해
-                그 기기에서만 반짝임·알림이 사라집니다. (다른 사람 기기에는 영향 없음)
+   · 알림: '그만 보기'를 누르기 전까지 새로고침 후에도 계속 알림 창을 띄웁니다.
+           '작업 오더 보기'나 바깥을 눌러 닫는 것은 이번 화면에서만 알림을 접습니다.
+   · 개인 확인: 별도의 확인 버튼으로 이 기기에서만 블럭의 새 글 표시를 끌 수 있습니다.
+                (다른 사람 기기에는 영향 없음)
    · 밴드 토큰(BAND_ACCESS_TOKEN·BAND_KEY)이 아직 없으면 블럭은 '연동 준비 중' 상태로 조용히 대기합니다. */
 const HANJIN_ORDER_SEEN_KEY = "hanjinWorkOrderSeenKey";
 const HANJIN_ORDER_SEEN_AT_KEY = "hanjinWorkOrderSeenAtMs";
 const HANJIN_ORDER_UNLOCKED_KEY = "hanjinOrderUnlocked";
-const HANJIN_ORDER_ALERTED_KEY = "hanjinOrderAlertedKey";
+const HANJIN_ORDER_ALERT_DISMISSED_KEY = "hanjinOrderAlertDismissedKey";
 const HANJIN_ORDER_POLL_MS = 2 * 60 * 1000;
+let hanjinOrderAlertSnoozedKey = "";
 const HANJIN_ORDER_API = "/api/hanjin-work-orders";
 let hanjinOrderMeta = null;
 let hanjinOrderPosts = [];
@@ -3843,15 +3846,14 @@ async function fetchHanjinOrderMeta() {
     }
     return null;
 }
+function getHanjinOrderAlertDismissedKey() {
+    try { return String(localStorage.getItem(HANJIN_ORDER_ALERT_DISMISSED_KEY) || ""); } catch (e) { return ""; }
+}
 function maybeShowHanjinOrderAlert() {
-    if (!isHanjinOrderNew()) return;
     const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
-    if (!latest) return;
-    let alerted = "";
-    try { alerted = String(sessionStorage.getItem(HANJIN_ORDER_ALERTED_KEY) || ""); } catch (e) { }
-    if (alerted === latest) return;
+    if (!latest || latest === getHanjinOrderAlertDismissedKey() || latest === hanjinOrderAlertSnoozedKey) return;
     const modal = document.getElementById("hanjinOrderAlert");
-    if (!modal) return;
+    if (!modal || modal.style.display === "flex") return;
     // 다른 모달(긴급 공지·식단·화면 잠금 등)이 떠 있으면 방해하지 않고 다음 기회에 띄웁니다.
     const busy = ["hjncMealModal", "imageModal", "workLogPinModal", "emergencyPinModal", "hanjinOrderModal"].some((id) => {
         const el = document.getElementById(id);
@@ -3864,13 +3866,20 @@ function maybeShowHanjinOrderAlert() {
         const lastAt = formatHanjinOrderTime((hanjinOrderMeta || {}).latestPostAtMs);
         text.textContent = `새 작업 오더${count ? ` ${count}건이` : "가"} 도착했습니다.${lastAt ? ` (${lastAt})` : ""}`;
     }
-    try { sessionStorage.setItem(HANJIN_ORDER_ALERTED_KEY, latest); } catch (e) { }
     modal.style.display = "flex";
 }
-function dismissHanjinOrderAlert(markSeen = true) {
+function dismissHanjinOrderAlert(stopShowing = false) {
     const modal = document.getElementById("hanjinOrderAlert");
     if (modal) modal.style.display = "none";
-    if (markSeen) markHanjinOrdersSeen(false);
+    const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
+    if (!latest) return;
+    if (stopShowing) {
+        try { localStorage.setItem(HANJIN_ORDER_ALERT_DISMISSED_KEY, latest); } catch (e) { }
+        markHanjinOrdersSeen(false);
+    } else {
+        // 이번 화면에서만 접어 둡니다. 메모리는 새로고침 시 초기화되어 알림이 다시 표시됩니다.
+        hanjinOrderAlertSnoozedKey = latest;
+    }
 }
 function markHanjinOrdersSeen(fromButton = false) {
     const latest = hanjinOrderMeta && hanjinOrderMeta.latestPostKey ? String(hanjinOrderMeta.latestPostKey) : "";
@@ -3982,6 +3991,8 @@ function renderHanjinOrderList() {
 }
 function openHanjinWorkOrder() {
     const alertModal = document.getElementById("hanjinOrderAlert");
+    const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
+    if (latest) hanjinOrderAlertSnoozedKey = latest;
     if (alertModal) alertModal.style.display = "none";
     const modal = document.getElementById("hanjinOrderModal");
     if (!modal) return;
