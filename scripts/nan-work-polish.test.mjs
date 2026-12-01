@@ -677,6 +677,23 @@ test('카드를 그린 뒤 긴급 공지가 늦게 떠도 겹치지 않는다(�
     assert.equal(wrap.children.length, 1, '감출 때 카드를 지우지는 않습니다');
 });
 
+test('그만 보기(✕): 그 알림을 지우고 다음 알림을 올려 다시 그린다', async () => {
+    const env = makeEnv({
+        fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(3)) })
+    });
+    await env.api.mountNanWorkAlerts();
+    const wrap = env.appended[0];
+    assert.equal(wrap.children.length, 3, '카드 2장 + 외 1건');
+    const close = wrap.children[0].children[0].children[0].children[2];
+    assert.equal(close.attrs['aria-label'], '그만 보기');
+    close.dispatch('click');
+    assert.equal(env.storage.getItem(env.api.dismissKey(sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' }))), '1');
+    // 숨어 있던 세 번째 알림이 올라와 카드가 다시 2장이 됩니다(외 1건 버튼은 사라짐)
+    assert.equal(wrap.children.length, 2);
+    assert.doesNotMatch(allText(wrap), /SHIP 1/);
+    assert.match(allText(wrap), /SHIP 3/);
+});
+
 /* ───────────────────────── 화면: 태그 정합성 (app.js) ───────────────────────── */
 
 function setupShipTags() {

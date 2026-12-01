@@ -361,7 +361,11 @@
         close.setAttribute('type', 'button');
         close.setAttribute('aria-label', COPY.close);
         close.setAttribute('title', COPY.close);
-        close.addEventListener('click', function () { dismissCard(card, alert, true); });
+        close.addEventListener('click', function () {
+            dismissCard(card, alert, true);
+            // 그만 보기 뒤에는 다음 알림을 올려 다시 그리고, 남은 알림이 없으면 스택을 비웁니다.
+            renderAlerts();
+        });
 
         head.appendChild(icon);
         head.appendChild(copy);
