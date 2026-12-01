@@ -25,7 +25,9 @@ function extractDeclaration(name) {
 }
 
 const SHIP_FUNCTIONS = [
-    'getShipDisplayName', 'getShipMemoText', 'getShipLegacyOnshoreText', 'toShipDate', 'extractShipTags',
+    'getShipDisplayName', 'getShipMemoText', 'getShipLegacyOnshoreText', 'toShipDate',
+    // 2026-12-01: 난작업 태그 정규화 헬퍼 (extractShipTags 가 사용)
+    'normalizeNanWorkTag', 'hasNanWorkMention', 'extractShipTags',
     'getShipSearchHaystack', 'getFilteredShipList', 'filterShips', 'escapeShipCommentHtml', 'renderShipCommentMarkup',
     'buildPaginationButtonsHtml',
     'renderShipPage', 'incrementBoardItemViewCount', 'toggleBoardRow', 'loadShipComments',

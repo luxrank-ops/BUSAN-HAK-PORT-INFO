@@ -421,7 +421,10 @@ test('마운트: 그만보기 한 알림은 빼고 최대 2장만 스택에 띄�
     const wrap = env.appended[0];
     assert.equal(wrap.id, env.api.STACK_WRAP_ID);
     assert.equal(wrap.className, 'nan-work-stack');
-    assert.equal(wrap.children.length, 2);
+    // 2026-12-01 보완: 3건 이상이면 카드 2장 + '외 N건' 접기 버튼 1개
+    assert.equal(wrap.children.length, 3);
+    assert.equal(cards.length, 2);
+    assert.match(allText(wrap.children[2]), /외 1건/);
     assert.doesNotMatch(allText(wrap.children[0]) + allText(wrap.children[1]), /SHIP 2/);
     assert.equal(env.fetchCalls.length, 1);
     assert.match(env.fetchCalls[0].url, /\/api\/nan-work-alerts\?days=7/);
