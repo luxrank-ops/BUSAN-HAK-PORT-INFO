@@ -8,8 +8,8 @@
      기본 접힘 요약 버튼을 화면 우하단에 표시하고, 누르면 날씨 알림창(.rain-float) 형태의 카드를 펼칩니다.
    - 내용은 심플하게: "12/05(금) 20:00 · 한진(HJNC) 입항 예정입니다." + 난작업 사유 한 줄
      + "담당자에게 확인 바랍니다." + 해당 선박 글로 바로 가는 버튼.
-   - ✕(그만 보기)를 누르면 이 기기에서 그 선박·그 입항일·그 터미널 알림은 다시 뜨지 않습니다.
-     (다음 항차·다른 터미널은 새 알림으로 다시 뜹니다 — localStorage 키에 함께 저장)
+   - '오늘 하루 그만 보기'는 한국 시간 기준 당일만 해당 선박·입항일·터미널 알림을 숨깁니다.
+   - ✕(창 닫기)는 현재 화면에서만 해당 카드를 닫으며, 새로고침하면 다시 표시합니다.
    - 링크를 누르면 '라이싱 작업선박 정보' 탭으로 이동해 그 선박 글을 펼치고 잠깐 강조합니다.
    - 보완(2026-12-01 운영자 조언 4가지 중 3가지)
      ① 모달 겹침 방지 — 긴급 공지·잠금 모달이 떠 있는 동안은 카드를 미뤘다가 닫히면 띄웁니다.
@@ -47,7 +47,8 @@
         eyebrow: '난작업 모선 입항 알림',
         aria: '난작업 모선 입항 안내',
         note: '담당자에게 확인 바랍니다.',
-        close: '그만 보기',
+        close: '창 닫기',
+        dismissToday: '오늘 하루 그만 보기',
         ctaSuffix: ' 정보 보기 →',
         fallbackSummary: '난작업 모선으로 분류된 배입니다.',
         terminalUnknown: '터미널 확인 중',
@@ -62,7 +63,7 @@
     };
 
     /* 최초에는 접힌 상태. expanded 는 펼친 목록에서 '외 N건'까지 표시할지 여부입니다. */
-    var state = { alerts: [], open: false, expanded: false, partial: false, unavailable: [] };
+    var state = { alerts: [], open: false, expanded: false, partial: false, unavailable: [], closedForSession: [] };
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -130,11 +131,26 @@
         return DISMISS_PREFIX + [ship, String(a.dateKey || ''), String(a.terminal || '')].join('|');
     }
 
+    /** 현재 날짜 키 — 한국 표준시 기준으로 하루 숨김이 자정을 넘지 않게 합니다. */
+    function todayKey() {
+        try {
+            var parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).formatToParts(new Date());
+            var values = {};
+            for (var i = 0; i < parts.length; i += 1) values[parts[i].type] = parts[i].value;
+            return values.year + '-' + values.month + '-' + values.day;
+        } catch (e) {
+            var now = new Date();
+            return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        }
+    }
+
     function isDismissed(alert) {
         var storage = localStorageSafe();
         if (!storage) return false;
         try {
-            return storage.getItem(dismissKey(alert)) === '1';
+            return storage.getItem(dismissKey(alert)) === todayKey();
         } catch (e) {
             return false;
         }
@@ -145,11 +161,19 @@
             var storage = localStorageSafe();
             if (storage) {
                 try {
-                    storage.setItem(dismissKey(alert), '1');
+                    storage.setItem(dismissKey(alert), todayKey());
                 } catch (e) { /* 저장 불가 환경에서도 이번 화면에서는 닫힙니다 */ }
             }
         }
         if (card && typeof card.remove === 'function') card.remove();
+    }
+
+    /** 창 닫기는 영속 저장하지 않습니다. 세션 중에는 같은 카드를 다시 그리지 않습니다. */
+    function closeCardForSession(card, alert) {
+        var key = dismissKey(alert);
+        if (state.closedForSession.indexOf(key) < 0) state.closedForSession.push(key);
+        if (card && typeof card.remove === 'function') card.remove();
+        renderAlerts();
     }
 
     /** 이 선박 전체(모든 항차) 알림 끄기 키 — 선박 글 id(없으면 선박명) 단위 */
@@ -370,9 +394,7 @@
         close.setAttribute('aria-label', COPY.close);
         close.setAttribute('title', COPY.close);
         close.addEventListener('click', function () {
-            dismissCard(card, alert, true);
-            // 그만 보기 뒤에는 다음 알림을 올려 다시 그리고, 남은 알림이 없으면 스택을 비웁니다.
-            renderAlerts();
+            closeCardForSession(card, alert);
         });
 
         head.appendChild(icon);
@@ -391,8 +413,16 @@
         });
         foot.appendChild(cta);
 
-        // 세 번째 줄: 이 선박 알림 끄기 + (있으면) 일부 터미널 확인 불가 안내
+        // 세 번째 줄: 오늘 하루 그만 보기 · 이 선박 알림 끄기 · (있으면) 일부 터미널 확인 불가
         var extra = el('div', 'nan-work-float-extra');
+        var dismissToday = el('button', 'nan-work-float-dismiss', COPY.dismissToday);
+        dismissToday.setAttribute('type', 'button');
+        dismissToday.setAttribute('title', '한국 시간 기준 오늘 하루 이 알림을 숨깁니다');
+        dismissToday.addEventListener('click', function () {
+            dismissCard(card, alert, true);
+            renderAlerts();
+        });
+        extra.appendChild(dismissToday);
         var mute = el('button', 'nan-work-float-mute', COPY.mute);
         mute.setAttribute('type', 'button');
         mute.setAttribute('title', '이 배의 모든 항차 알림을 이 기기에서 숨깁니다');
@@ -479,7 +509,7 @@
         var muted = [];
         for (var i = 0; i < all.length; i += 1) {
             var alert = all[i];
-            if (!alert || isDismissed(alert)) continue;
+            if (!alert || isDismissed(alert) || state.closedForSession.indexOf(dismissKey(alert)) >= 0) continue;
             if (isShipMuted(alert)) {
                 var key = shipMuteKey(alert);
                 var alreadyListed = false;
@@ -618,6 +648,7 @@
         buildDetail: buildDetail,
         buildClassLabel: buildClassLabel,
         dismissKey: dismissKey,
+        todayKey: todayKey,
         isDismissed: isDismissed,
         shipMuteKey: shipMuteKey,
         isShipMuted: isShipMuted,

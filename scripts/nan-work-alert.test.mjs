@@ -11,7 +11,7 @@
  *  2) 서버: 난작업 모선 + 8개 터미널 스케줄 매칭 (지난 입항 유예 6시간·앞으로 7일·중복 제거·오름차순)
  *  3) 서버: GET /api/nan-work-alerts — 난작업 글만 읽고(Firestore nanWork / tags '#난작업') 본문은 내보내지 않음
  *  4) 화면: 날씨 카드(.rain-float)와 같은 카드 형태 · 문구(입항 예정 / 담당자에게 확인 바랍니다)
- *  5) 화면: 그만보기 = 선박·입항일·터미널 키로 localStorage 저장(다음 항차는 다시 알림)
+ *  5) 화면: 오늘 하루 그만 보기 = 한국 시간 날짜를 선박·입항일·터미널 키로 저장; 창 닫기는 새로고침 시 복원
  *  6) 화면: 카드 링크 → 선박도감 탭 + 그 선박 글 펼침(jumpToExistingShipFromForm)
  *  7) 배선: index.html 로드·서비스워커 프리캐시·빌드/검증 목록·일일점검 라우트 목록
  */
@@ -390,30 +390,46 @@ test('문구: "12/05(토) 20:00 한진(HJNC) 입항 예정입니다" · 사유 �
     assert.equal(card.children[0].className, 'rain-float-card');
 });
 
-test('그만보기: 선박·입항일·터미널 단위로 저장하고 그 카드만 닫는다', () => {
+test('창 닫기: 저장하지 않고 현재 화면에서만 닫혀 새로고침 후 다시 표시한다', () => {
     const env = makeEnv();
     const alert = sampleAlert();
     const card = env.api.buildCard(alert);
     assert.ok(!env.api.isDismissed(alert));
     const close = card.children[0].children[0].children[2];
-    assert.equal(close.attrs['aria-label'], '그만 보기');
+    assert.equal(close.attrs['aria-label'], '창 닫기');
     close.dispatch('click');
-    assert.equal(env.storage.getItem(env.api.dismissKey(alert)), '1');
+    assert.equal(env.storage.getItem(env.api.dismissKey(alert)), null, '창 닫기는 영구 저장하지 않습니다');
     assert.equal(card.removed, true);
+    assert.ok(!env.api.isDismissed(alert));
+    assert.ok(env.api.state.closedForSession.includes(env.api.dismissKey(alert)));
+    // 새로고침으로 앱 상태가 초기화되면 알림이 다시 노출됩니다.
+    const refreshed = makeEnv({ storage: env.storage.data });
+    assert.ok(!refreshed.api.isDismissed(alert));
+    assert.equal(refreshed.api.state.closedForSession.length, 0);
+});
+
+test('오늘 하루 그만 보기: 오늘의 날짜를 선박·입항일·터미널별 키에 저장한다', () => {
+    const env = makeEnv();
+    const alert = sampleAlert();
+    const card = env.api.buildCard(alert);
+    const dismissToday = card.children[0].children[1].children[2].children[0];
+    assert.equal(dismissToday.textContent, '오늘 하루 그만 보기');
+    dismissToday.dispatch('click');
+    assert.equal(env.storage.getItem(env.api.dismissKey(alert)), env.api.todayKey());
     assert.ok(env.api.isDismissed(alert));
-    // 다른 입항일·다른 터미널은 다시 알린다(다음 항차도 새 알림)
     assert.ok(!env.api.isDismissed(sampleAlert({ dateKey: '2026-12-06', arrivalAt: '2026-12-06 20:00' })));
     assert.ok(!env.api.isDismissed(sampleAlert({ terminal: 'pnc', terminalLabel: 'PNC' })));
-    assert.match(env.api.dismissKey(alert), /^hakport:nan-work-dismissed:/);
 });
 
 test('마운트: 기본 접힘, 펼치면 그만보기 한 알림을 빼고 최대 2장만 스택에 띄운다', async () => {
     const alerts = [1, 2, 3, 4].map((n) => sampleAlert({ shipId: `s${n}`, shipName: `SHIP ${n}`, dateKey: `2026-12-0${n}`, arrivalAt: `2026-12-0${n} 10:00` }));
     const dismissed = sampleAlert({ shipId: 's2', shipName: 'SHIP 2', dateKey: '2026-12-02', arrivalAt: '2026-12-02 10:00' });
     const env = makeEnv({
-        storage: { [('hakport:nan-work-dismissed:' + 's2|2026-12-02|hjnc')]: '1' },
+        storage: { [('hakport:nan-work-dismissed:' + 's2|2026-12-02|hjnc')]: 'legacy-permanent-dismissal' },
         fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, alerts }) })
     });
+    assert.equal(env.api.isDismissed(dismissed), false, '기존 영구 숨김값은 새 하루 숨김 정책에서 만료된 것으로 취급합니다');
+    env.storage.setItem(env.api.dismissKey(dismissed), env.api.todayKey());
     assert.ok(env.api.isDismissed(dismissed));
     const cards = await env.api.mountNanWorkAlerts();
     assert.equal(cards.length, 0, '초기에는 카드 내용을 접어 두고 요약 버튼만 보여 줍니다');

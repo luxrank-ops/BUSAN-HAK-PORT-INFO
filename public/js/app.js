@@ -3732,8 +3732,8 @@ async function loadHjncMealImage() {
    · 잠금: 열람 시 관리자 비밀번호(기존 관리자 비번 + 공통 마스터)를 서버(/api/auth-session)로 확인합니다.
    · 새 글: 서버 크론이 밴드 글을 모아 캐시하면, 이 기기에서 아직 확인하지 않은 글이 있을 때
            블럭이 반짝이고(NEW 배지) 별도 알림 창이 뜹니다.
-   · 알림: '그만 보기'를 누르기 전까지 새로고침 후에도 계속 알림 창을 띄웁니다.
-           '작업 오더 보기'나 바깥을 눌러 닫는 것은 이번 화면에서만 알림을 접습니다.
+   · 알림: '오늘 하루 그만 보기'는 한국 시간 기준 오늘만 알림을 숨깁니다.
+           '창 닫기', '작업 오더 보기', 바깥 클릭은 현재 화면에서만 접고 새로고침하면 다시 표시합니다.
    · 개인 확인: 별도의 확인 버튼으로 이 기기에서만 블럭의 새 글 표시를 끌 수 있습니다.
                 (다른 사람 기기에는 영향 없음)
    · 밴드 토큰(BAND_ACCESS_TOKEN·BAND_KEY)이 아직 없으면 블럭은 '연동 준비 중' 상태로 조용히 대기합니다. */
@@ -3849,9 +3849,20 @@ async function fetchHanjinOrderMeta() {
 function getHanjinOrderAlertDismissedKey() {
     try { return String(localStorage.getItem(HANJIN_ORDER_ALERT_DISMISSED_KEY) || ""); } catch (e) { return ""; }
 }
+function getHanjinOrderTodayKey() {
+    try {
+        const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit"
+        }).formatToParts(new Date());
+        const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+        return `${values.year}-${values.month}-${values.day}`;
+    } catch (e) {
+        return getVisitorDateKey();
+    }
+}
 function maybeShowHanjinOrderAlert() {
     const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
-    if (!latest || latest === getHanjinOrderAlertDismissedKey() || latest === hanjinOrderAlertSnoozedKey) return;
+    if (!latest || getHanjinOrderAlertDismissedKey() === getHanjinOrderTodayKey() || latest === hanjinOrderAlertSnoozedKey) return;
     const modal = document.getElementById("hanjinOrderAlert");
     if (!modal || modal.style.display === "flex") return;
     // 다른 모달(긴급 공지·식단·화면 잠금 등)이 떠 있으면 방해하지 않고 다음 기회에 띄웁니다.
@@ -3874,8 +3885,8 @@ function dismissHanjinOrderAlert(stopShowing = false) {
     const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
     if (!latest) return;
     if (stopShowing) {
-        try { localStorage.setItem(HANJIN_ORDER_ALERT_DISMISSED_KEY, latest); } catch (e) { }
-        markHanjinOrdersSeen(false);
+        // 알림만 한국 시간 기준 오늘 하루 숨깁니다. 글을 읽음 처리하지는 않습니다.
+        try { localStorage.setItem(HANJIN_ORDER_ALERT_DISMISSED_KEY, getHanjinOrderTodayKey()); } catch (e) { }
     } else {
         // 이번 화면에서만 접어 둡니다. 메모리는 새로고침 시 초기화되어 알림이 다시 표시됩니다.
         hanjinOrderAlertSnoozedKey = latest;

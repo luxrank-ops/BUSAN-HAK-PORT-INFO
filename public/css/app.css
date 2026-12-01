@@ -5212,7 +5212,7 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
 .nan-work-float-class { font-size: var(--fs-3); font-weight: var(--fw-black); color: var(--orange-700); }
 .nan-work-float .rain-float-cta { color: var(--orange-800); }
 .nan-work-float .rain-float-cta:hover { color: var(--orange-600); }
-/* 카드 하단 세 번째 줄 — 이 선박 알림 끄기 + 일부 터미널 확인 불가 */
+/* 카드 하단 세 번째 줄 — 오늘 하루 그만 보기 · 이 선박 알림 끄기 + 일부 터미널 확인 불가 */
 .nan-work-float-extra {
     flex-basis: 100%;
     display: flex;
@@ -5222,6 +5222,7 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     flex-wrap: wrap;
     min-width: 0;
 }
+.nan-work-float-dismiss,
 .nan-work-float-mute {
     border: none;
     background: transparent;
@@ -5235,7 +5236,10 @@ body.dark-mode .rain-float-cta:hover { color: var(--blue-200); }
     cursor: pointer;
     touch-action: manipulation;
 }
+.nan-work-float-dismiss { color: var(--orange-800); }
+.nan-work-float-dismiss:hover,
 .nan-work-float-mute:hover { color: var(--orange-700); }
+.nan-work-float-dismiss:focus-visible,
 .nan-work-float-mute:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); border-radius: var(--radius-sm); }
 .nan-work-float-partial {
     font-size: var(--fs-2);
@@ -5287,6 +5291,7 @@ body.dark-mode .nan-work-stack-toggle:hover { background: var(--n-800); }
 body.dark-mode .nan-work-more { background: var(--surface-dark); color: var(--orange-200); border-color: var(--orange-400); }
 body.dark-mode .nan-work-more:hover { background: var(--n-800); }
 body.dark-mode .nan-work-float-mute { color: var(--n-250); }
+body.dark-mode .nan-work-float-dismiss { color: var(--orange-300); }
 body.dark-mode .nan-work-float-partial { color: var(--orange-300); }
 body.dark-mode .nan-work-float .rain-float-eyebrow,
 body.dark-mode .nan-work-float .nan-work-float-class { color: var(--orange-300); }

@@ -613,7 +613,7 @@ test('이 선박 알림 끄기: 그 배의 모든 항차를 숨기고, 다시 �
     const firstCard = wrap.children[0];
     const foot = firstCard.children[0].children[1];
     const extra = foot.children[2];
-    const mute = extra.children[0];
+    const mute = extra.children[1];
     assert.match(allText(mute), /이 선박 알림 끄기/);
     mute.dispatch('click');
 
@@ -659,7 +659,7 @@ test('카드 하단: 일부 터미널 확인 불가 한 줄 + 어떤 터미널�
     const wrap = expandAlertStack(env);
     const card = wrap.children[0];
     const extra = card.children[0].children[1].children[2];
-    const partial = extra.children[1];
+    const partial = extra.children[2];
     assert.match(allText(partial), /일부 터미널 확인 불가/);
     assert.match(partial.attrs.title, /동원\(DGT\)/);
     assert.match(partial.attrs.title, /허치슨\(HBCT\)/);
@@ -695,21 +695,37 @@ test('카드를 그린 뒤 긴급 공지가 늦게 떠도 겹치지 않는다(�
     assert.equal(wrap.children.length, 1, '감출 때 카드를 지우지는 않습니다');
 });
 
-test('그만 보기(✕): 그 알림을 지우고 다음 알림을 올려 다시 그린다', async () => {
+test('오늘 하루 그만 보기: 해당 알림을 빼고 다음 알림을 올려 다시 그린다', async () => {
     const env = makeEnv({
         fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(3)) })
     });
     await env.api.mountNanWorkAlerts();
     const wrap = expandAlertStack(env);
     assert.equal(wrap.children.length, 4, '카드 2장 + 외 1건 + 스택 토글');
-    const close = wrap.children[0].children[0].children[0].children[2];
-    assert.equal(close.attrs['aria-label'], '그만 보기');
-    close.dispatch('click');
-    assert.equal(env.storage.getItem(env.api.dismissKey(sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' }))), '1');
+    const dismissToday = wrap.children[0].children[0].children[1].children[2].children[0];
+    assert.equal(dismissToday.textContent, '오늘 하루 그만 보기');
+    const alert = sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' });
+    dismissToday.dispatch('click');
+    assert.equal(env.storage.getItem(env.api.dismissKey(alert)), env.api.todayKey());
     // 숨어 있던 세 번째 알림이 올라와 카드가 다시 2장이 됩니다(외 1건 버튼은 사라짐)
     assert.equal(wrap.children.length, 3, '남은 카드 2장과 목록 토글을 표시합니다');
     assert.doesNotMatch(allText(wrap), /SHIP 1/);
     assert.match(allText(wrap), /SHIP 3/);
+});
+
+test('창 닫기(X): 이번 화면에서는 카드를 숨기되 영구 그만 보기 저장은 하지 않는다', async () => {
+    const env = makeEnv({
+        fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(alertsPayload(2)) })
+    });
+    await env.api.mountNanWorkAlerts();
+    const wrap = expandAlertStack(env);
+    const card = wrap.children[0];
+    const close = card.children[0].children[0].children[2];
+    assert.equal(close.attrs['aria-label'], '창 닫기');
+    close.dispatch('click');
+    assert.equal(env.storage.getItem(env.api.dismissKey(sampleAlert({ shipId: 's1', shipName: 'SHIP 1', dateKey: '2026-12-01', arrivalAt: '2026-12-01 10:00' }))), null);
+    assert.doesNotMatch(allText(wrap), /SHIP 1/);
+    assert.match(allText(wrap), /SHIP 2/);
 });
 
 /* ───────────────────────── 화면: 태그 정합성 (app.js) ───────────────────────── */
