@@ -504,7 +504,8 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-01: 난작업 모선 입항 알림(public/js/nan-work-alert.js) 추가(2027.106), 카드 스택 보정으로 2027.107.
   // 2026-12-01: 한진 알림 오늘 하루 숨김과 창 닫기를 분리해 2027.111.
   // 2026-12-01: 난작업 접힘 알림 크기·선박 장식·날씨별 애니메이션으로 2027.112.
-  assert.equal(APP_ASSET_VERSION, '2027.112');
+  // 2026-12-01: 선박 좌우 항해와 굴뚝 연기 애니메이션으로 2027.113.
+  assert.equal(APP_ASSET_VERSION, '2027.113');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });

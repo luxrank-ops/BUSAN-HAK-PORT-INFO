@@ -388,6 +388,9 @@ test('문구: "12/05(토) 20:00 한진(HJNC) 입항 예정입니다" · 사유 �
     // 날씨 카드와 같은 형태(클래스)로 뜬다
     assert.equal(card.className, 'rain-float nan-work-float');
     assert.equal(card.children[0].className, 'rain-float-card');
+    assert.match(card.children[0].children[0].className, /nan-work-card-vessel nan-work-vessel-scene/);
+    assert.equal(card.children[0].children[0].attrs['aria-hidden'], 'true');
+    assert.equal(card.children[0].children[0].children[0].children.length, 2, '선박 굴뚝에서 연기 두 줄기가 나와야 합니다');
 });
 
 test('창 닫기: 저장하지 않고 현재 화면에서만 닫혀 새로고침 후 다시 표시한다', () => {
@@ -395,7 +398,7 @@ test('창 닫기: 저장하지 않고 현재 화면에서만 닫혀 새로고침
     const alert = sampleAlert();
     const card = env.api.buildCard(alert);
     assert.ok(!env.api.isDismissed(alert));
-    const close = card.children[0].children[0].children[2];
+    const close = card.children[0].children[1].children[2];
     assert.equal(close.attrs['aria-label'], '창 닫기');
     close.dispatch('click');
     assert.equal(env.storage.getItem(env.api.dismissKey(alert)), null, '창 닫기는 영구 저장하지 않습니다');
@@ -412,7 +415,7 @@ test('오늘 하루 그만 보기: 오늘의 날짜를 선박·입항일·터미
     const env = makeEnv();
     const alert = sampleAlert();
     const card = env.api.buildCard(alert);
-    const dismissToday = card.children[0].children[1].children[2].children[0];
+    const dismissToday = card.children[0].children[2].children[2].children[0];
     assert.equal(dismissToday.textContent, '오늘 하루 그만 보기');
     dismissToday.dispatch('click');
     assert.equal(env.storage.getItem(env.api.dismissKey(alert)), env.api.todayKey());
@@ -520,7 +523,8 @@ test('배선: index.html 로드 · 서비스워커 프리캐시 · 빌드/검증
     assert.ok(css.includes('--nan-work-stack'));
     assert.match(css, /\.nan-work-stack-toggle\s*\{[^}]*width:\s*min\(198px,\s*calc\(60vw - 14\.4px\)\)[^}]*min-height:\s*90px/);
     assert.match(css, /\.nan-work-stack-toggle::after[\s\S]*?nan-work-shimmer/);
-    assert.match(css, /\.nan-work-stack-vessel[\s\S]*?nan-work-vessel-bob/);
+    assert.match(css, /\.nan-work-vessel-scene[\s\S]*?nan-work-vessel-sail/);
+    assert.match(css, /\.nan-work-smoke-puff[\s\S]*?nan-work-smoke-rise/);
     assert.match(css, /\.nan-work-float \.rain-float-card\s*\{[^}]*nan-work-card-glow/);
     assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*?nan-work-stack-toggle/);
     assert.ok(css.includes('.nan-work-focus'));
