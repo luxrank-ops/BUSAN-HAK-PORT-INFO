@@ -736,9 +736,23 @@ test('태그: "난작업은 아님" 같은 부정 표현만 있는 글은 #난�
         assert.equal(shipTags.hasNanWorkMention(text), false, `부정 표현을 난작업으로 보면 안 됩니다: ${text}`);
         assert.deepEqual(plain(shipTags.extractShipTags({ shipName: 'G', onboardFeat: text })), [], text);
     }
-    // 부정 표현 뒤에 진짜 난작업 글이 있으면 난작업입니다
-    assert.equal(shipTags.hasNanWorkMention('난작업은 아님. 대신 다른 배가 난작업 모선임'), true);
+    // 부정 표현 뒤에 진짜 난작업 표기가 있으면 난작업입니다
+    assert.equal(shipTags.hasNanWorkMention('난작업은 아님. 대신 옆 배가 난작업 모선임'), true);
     assert.equal(shipTags.hasNanWorkMention('난작업 모선 13척 정리'), true);
+});
+
+test('태그: 본문의 "난작업 예상·난작업임"은 작업 난이도 메모라 모선 분류가 아니다', () => {
+    const notes = [
+        '냉동 난간이 있어 난작업 예상',
+        '구조물들 많아서 난작업임',
+        '턴버클 번거롭고 난작업'
+    ];
+    for (const text of notes) {
+        assert.equal(shipTags.hasNanWorkMention(text), false, `난이도 메모를 난작업 모선으로 보면 안 됩니다: ${text}`);
+        assert.deepEqual(plain(shipTags.extractShipTags({ shipName: 'H', onboardFeat: text })), [], text);
+    }
+    // 해시태그는 명시적 태그이므로 인정합니다
+    assert.deepEqual(plain(shipTags.extractShipTags({ shipName: 'I', onboardFeat: '작업 메모\n#난작업' })), ['#난작업']);
 });
 
 test('태그: #난작업 과 #난작업 모선 은 같은 필터·같은 저장 값', () => {
