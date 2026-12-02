@@ -288,24 +288,12 @@
     .noti-panel-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); padding: var(--sp-8) var(--sp-16); border-bottom: 1px solid var(--line-soft); background: var(--surface-muted); }
     .noti-panel-unread { color: var(--blue-800); font-size: var(--fs-5); font-weight: var(--fw-black); }
     .noti-panel-summary-hint { color: var(--text-muted); font-size: var(--fs-3); font-weight: var(--fw-semibold); text-align: right; }
-    .noti-list { min-height: 116px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-8); background: var(--card-bg); }
-    .noti-item { position: relative; display: flex; gap: var(--sp-8); padding: var(--sp-12); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--card-bg); transition: background var(--dur-150) ease, border-color var(--dur-150) ease; }
-    .noti-item + .noti-item { margin-top: var(--sp-6); }
-    .noti-item.is-unread { border-color: var(--blue-200); background: var(--blue-50); }
-    .noti-item-dot { flex: 0 0 auto; width: 8px; height: 8px; margin-top: var(--sp-5); border-radius: var(--radius-circle); background: var(--n-300); }
-    .noti-item.is-unread .noti-item-dot { background: var(--blue-600); box-shadow: 0 0 0 3px var(--blue-100); }
-    .noti-item-content { min-width: 0; flex: 1; text-align: left; }
-    .noti-item-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin-bottom: var(--sp-6); }
-    /* 분류 칩: 유형(🚢 일정 변경 · 🛡️ 운영 알림)과 공지 강도(🚨 긴급 · ⚠️ 주의)를 색으로 한눈에 구분 */
+    .noti-list { min-height: 116px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-10); background: var(--card-bg); }
+    /* 분류 칩: 유형(🚢 선박 일정 변경 · 🛡️ 운영 알림)과 공지 강도(🚨 긴급 · ⚠️ 주의)를 색으로 한눈에 구분 — 섹션 머리와 표 칸에 공용 */
     .noti-item-type { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-3) var(--sp-6); overflow: hidden; border-radius: var(--radius-pill); background: var(--surface-muted); color: var(--text-sub); font-size: var(--fs-3); font-weight: var(--fw-black); line-height: var(--lh-4); text-overflow: ellipsis; white-space: nowrap; }
     .noti-item-type--info { background: var(--blue-50); color: var(--blue-700); }
     .noti-item-type--danger { background: var(--red-50); color: var(--red-600); }
     .noti-item-type--warn { background: var(--amber-50); color: var(--amber-800); }
-    .noti-item time { flex: 0 0 auto; color: var(--text-muted); font-size: var(--fs-3); font-weight: var(--fw-semibold); white-space: nowrap; }
-    /* 헤드라인: 일정 변경은 선박명, 공지는 제목 — 항목에서 가장 먼저 읽히는 한 줄 */
-    .noti-item h3 { margin: 0; color: var(--text-main); font-size: var(--fs-9); font-weight: var(--fw-black); line-height: var(--lh-6); overflow-wrap: anywhere; }
-    .noti-item--schedule h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
-    .noti-vessel-name { min-width: 0; }
     /* 작은 태그(터미널 · 지연/조기 · 운항 취소) */
     .noti-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6); border: 1px solid transparent; border-radius: var(--radius-pill); font-size: var(--fs-3); font-weight: var(--fw-black); line-height: var(--lh-4); white-space: nowrap; }
     .noti-chip--terminal { border-color: var(--blue-200); background: var(--card-bg); color: var(--blue-800); }
@@ -314,28 +302,70 @@
     .noti-chip--neutral { border-color: var(--border); background: var(--surface-muted); color: var(--text-sub); }
     .noti-chip--danger { background: var(--red-50); color: var(--red-600); }
     .noti-chip--warn { background: var(--amber-50); color: var(--amber-800); }
-    /* 일정 변경 행: "출항  12/02 08:00 → 09:30  [1시간 30분 지연]" — 바뀐 항목만, 이전 값은 흐리게 */
-    .noti-change-list { display: flex; flex-direction: column; gap: var(--sp-6); margin: var(--sp-10) 0 0; padding: 0; list-style: none; }
-    .noti-change { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); padding: var(--sp-6) var(--sp-8); border-radius: var(--radius-md); background: var(--surface-muted); }
-    .noti-item.is-unread .noti-change { background: var(--card-bg); }
-    .noti-change-label { flex: 0 0 auto; min-width: var(--sp-32); color: var(--text-sub); font-size: var(--fs-5); font-weight: var(--fw-extrabold); }
-    .noti-change-values { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4); min-width: 0; font-variant-numeric: tabular-nums; }
-    .noti-value-old { color: var(--text-muted); font-size: var(--fs-6); font-weight: var(--fw-semibold); }
-    .noti-arrow { color: var(--text-muted); font-size: var(--fs-6); }
-    .noti-value-new { color: var(--primary); font-size: var(--fs-8); font-weight: var(--fw-black); }
-    .noti-change > .noti-chip { margin-left: auto; }
-    /* 본문(공지 등): 줄바꿈은 보존하되 4줄로 접고, 넘치는 항목만 "더 보기" 버튼이 보입니다 */
+    /* 유형별 구분: 섹션(분류 칩 · 건수 · 새 알림 수) + 그 유형에 맞는 열 구성의 표 */
+    .noti-groups { display: flex; flex-direction: column; gap: var(--sp-14); }
+    .noti-group { display: flex; flex-direction: column; gap: var(--sp-8); }
+    .noti-group-head { display: flex; align-items: center; gap: var(--sp-8); padding: 0 var(--sp-4); }
+    .noti-group-count { color: var(--text-sub); font-size: var(--fs-5); font-weight: var(--fw-extrabold); }
+    .noti-group-unread { margin-left: auto; padding: var(--sp-3) var(--sp-6); border-radius: var(--radius-pill); background: var(--red-50); color: var(--red-600); font-size: var(--fs-3); font-weight: var(--fw-black); white-space: nowrap; }
+    .noti-table-wrap { overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card-bg); }
+    .noti-table { width: 100%; border-collapse: separate; border-spacing: 0; color: var(--text-main); font-size: var(--fs-6); line-height: var(--lh-7); }
+    .noti-table th, .noti-table td { padding: var(--sp-8) var(--sp-10); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    /* 좁은 화면에서 가로 스크롤을 해도 첫 열(선박 · 구분 · 게시판 · 제목)은 고정해 맥락을 유지합니다 */
+    .noti-table th:first-child, .noti-table td:first-child { position: sticky; left: 0; z-index: var(--z-content); background: var(--card-bg); }
+    .noti-table thead th { background: var(--surface-muted); color: var(--text-sub); font-size: var(--fs-5); font-weight: var(--fw-black); white-space: nowrap; border-bottom: 1px solid var(--border); }
+    .noti-table thead th:first-child { background: var(--surface-muted); }
+    /* 알림 한 건 = tbody 하나(행 묶음). 묶음 안 행은 점선, 묶음 사이는 실선으로 구분 */
+    .noti-table tbody tr:first-child td { border-top: 1px solid var(--border); }
+    .noti-table tbody:first-of-type tr:first-child td { border-top: 0; }
+    .noti-table tbody tr + tr td { border-top: 1px dashed var(--line-soft); }
+    /* 새 알림(읽지 않음) 묶음은 행 전체를 연하게 물들이고 첫 열 왼쪽에 표시 */
+    .noti-table tbody.is-unread td { background: var(--blue-50); }
+    .noti-table tbody.is-unread tr:first-child td:first-child { box-shadow: inset 3px 0 0 var(--blue-600); }
+    /* 표별 열 폭 · 최소 폭(이보다 좁아지면 가로 스크롤) */
+    .noti-table--schedule { min-width: 600px; }
+    .noti-table--schedule th:nth-child(1) { width: 24%; }
+    .noti-table--schedule th:nth-child(2) { width: 9%; }
+    .noti-table--schedule th:nth-child(3) { width: 18%; }
+    .noti-table--schedule th:nth-child(4) { width: 16%; }
+    .noti-table--schedule th:nth-child(5) { width: 19%; }
+    .noti-table--schedule th:nth-child(6) { width: 14%; }
+    .noti-table--notice { min-width: 540px; }
+    .noti-table--notice th:nth-child(1) { width: 12%; }
+    .noti-table--notice th:nth-child(2) { width: 30%; }
+    .noti-table--notice th:nth-child(3) { width: 44%; }
+    .noti-table--notice th:nth-child(4) { width: 14%; }
+    .noti-table--auto-blind { min-width: 520px; }
+    .noti-table--auto-blind th:nth-child(1) { width: 20%; }
+    .noti-table--auto-blind th:nth-child(2) { width: 14%; }
+    .noti-table--auto-blind th:nth-child(3) { width: 18%; }
+    .noti-table--auto-blind th:nth-child(4) { width: 34%; }
+    .noti-table--auto-blind th:nth-child(5) { width: 14%; }
+    .noti-table--generic { min-width: 440px; }
+    .noti-table--generic th:nth-child(1) { width: 30%; }
+    .noti-table--generic th:nth-child(2) { width: 56%; }
+    .noti-table--generic th:nth-child(3) { width: 14%; }
+    /* 칸 역할별 서식: 강조(선박·제목·게시판) / 보조(변경 항목) / 흐림(이전 값) / 핵심(변경 후 · 사유) / 시각 */
+    .noti-cell-strong { color: var(--text-main); font-size: var(--fs-8); font-weight: var(--fw-black); }
+    .noti-cell-sub { color: var(--text-sub); font-weight: var(--fw-extrabold); white-space: nowrap; }
+    .noti-cell-muted { color: var(--text-muted); font-weight: var(--fw-semibold); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .noti-cell-key { color: var(--primary); font-size: var(--fs-8); font-weight: var(--fw-black); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .noti-cell-time { color: var(--text-muted); font-size: var(--fs-5); font-weight: var(--fw-semibold); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .noti-cell-level { white-space: nowrap; }
+    .noti-cell-empty { color: var(--text-muted); }
+    .noti-cell-fallback { position: static; }
+    .noti-cell-fallback strong { display: block; color: var(--text-main); font-size: var(--fs-8); font-weight: var(--fw-black); }
+    .noti-vessel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-6); }
+    .noti-vessel-name { min-width: 0; }
+    .noti-unread-dot { display: inline-block; width: 6px; height: 6px; margin-right: var(--sp-4); border-radius: var(--radius-circle); background: var(--blue-600); vertical-align: middle; }
+    /* 본문 칸: 줄바꿈은 보존하되 4줄로 접고, 실제로 넘치는 행만 "더 보기" 버튼이 보입니다 */
     .noti-item-body { display: -webkit-box; margin: var(--sp-4) 0 0; overflow: hidden; color: var(--text-sub); font-size: var(--fs-6); font-weight: var(--fw-medium); line-height: var(--lh-8); white-space: pre-line; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+    .noti-cell-body > .noti-item-body { margin-top: 0; }
     .noti-item-body--clamp-3 { -webkit-line-clamp: 3; }
-    .noti-item.is-overflowing .noti-item-body { padding-bottom: var(--sp-14); -webkit-mask-image: linear-gradient(to bottom, black 65%, transparent); mask-image: linear-gradient(to bottom, black 65%, transparent); }
-    .noti-item.is-expanded .noti-item-body { display: block; overflow: visible; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
+    tr.is-overflowing .noti-item-body { padding-bottom: var(--sp-14); -webkit-mask-image: linear-gradient(to bottom, black 65%, transparent); mask-image: linear-gradient(to bottom, black 65%, transparent); }
+    tr.is-expanded .noti-item-body { display: block; overflow: visible; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
     .noti-item-more { display: none; margin: var(--sp-4) 0 0; padding: var(--sp-3) var(--sp-8); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--card-bg); color: var(--blue-700); font-size: var(--fs-5); font-weight: var(--fw-extrabold); cursor: pointer; }
-    .noti-item.is-overflowing .noti-item-more { display: inline-flex; }
-    /* 운영 알림(자동 숨김): 게시판 · 작성자 · 사유 · 내용을 라벨-값 쌍으로 */
-    .noti-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-4) var(--sp-10); margin: var(--sp-8) 0 0; font-size: var(--fs-6); line-height: var(--lh-8); }
-    .noti-facts dt { color: var(--text-muted); font-weight: var(--fw-extrabold); white-space: nowrap; }
-    .noti-facts dd { margin: 0; color: var(--text-main); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
-    .noti-facts dd.is-muted { color: var(--text-sub); font-weight: var(--fw-medium); }
+    tr.is-overflowing .noti-item-more { display: inline-flex; }
     .noti-empty-state { min-height: 132px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-6); padding: var(--sp-20) var(--sp-16); color: var(--text-sub); text-align: center; }
     .noti-empty-state > span { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: var(--radius-lg); background: var(--blue-50); font-size: var(--fs-13); }
     .noti-empty-state strong { color: var(--text-main); font-size: var(--fs-8); font-weight: var(--fw-black); }
@@ -345,9 +375,8 @@
     body.dark-mode .noti-panel { border-color: var(--blue-700); background: var(--surface-dark); box-shadow: var(--shadow-focus-dark); }
     body.dark-mode .noti-panel-head { background: linear-gradient(135deg, var(--blue-900), var(--surface-dark)); border-bottom-color: var(--blue-800); }
     body.dark-mode .noti-panel h2, body.dark-mode .noti-empty-state strong { color: var(--n-050); }
-    body.dark-mode .noti-panel-summary, body.dark-mode .noti-list, body.dark-mode .noti-item { background: var(--surface-dark); }
+    body.dark-mode .noti-panel-summary, body.dark-mode .noti-list { background: var(--surface-dark); }
     body.dark-mode .noti-panel-summary { border-bottom-color: var(--border-dark); }
-    body.dark-mode .noti-item.is-unread { border-color: var(--blue-700); background: var(--blue-900); }
     body.dark-mode .noti-item-type { background: rgba(255, 255, 255, 0.06); color: var(--n-300); }
     body.dark-mode .noti-item-type--info { background: rgba(37, 99, 235, 0.22); color: var(--blue-200); }
     body.dark-mode .noti-item-type--danger { background: rgba(220, 38, 38, 0.22); color: var(--red-300); }
@@ -358,12 +387,20 @@
     body.dark-mode .noti-chip--neutral { border-color: var(--border-dark); background: rgba(255, 255, 255, 0.06); color: var(--n-300); }
     body.dark-mode .noti-chip--danger { background: rgba(220, 38, 38, 0.22); color: var(--red-300); }
     body.dark-mode .noti-chip--warn { background: rgba(217, 119, 6, 0.22); color: var(--amber-300); }
-    body.dark-mode .noti-change { background: rgba(255, 255, 255, 0.05); }
-    body.dark-mode .noti-item.is-unread .noti-change { background: rgba(255, 255, 255, 0.08); }
-    body.dark-mode .noti-value-old, body.dark-mode .noti-arrow { color: var(--n-400); }
+    body.dark-mode .noti-group-unread { background: rgba(220, 38, 38, 0.22); color: var(--red-300); }
+    body.dark-mode .noti-table-wrap { border-color: var(--border-dark); }
+    body.dark-mode .noti-table th:first-child, body.dark-mode .noti-table td:first-child { background: var(--surface-dark); }
+    body.dark-mode .noti-table thead th, body.dark-mode .noti-table thead th:first-child { background: rgba(255, 255, 255, 0.06); color: var(--n-300); border-bottom-color: var(--border-dark); }
+    body.dark-mode .noti-table tbody.is-unread td, body.dark-mode .noti-table tbody.is-unread td:first-child { background: var(--blue-900); }
+    body.dark-mode .noti-table tbody tr:first-child td, body.dark-mode .noti-table tbody tr + tr td { border-top-color: var(--border-dark); }
+    body.dark-mode .noti-cell-muted, body.dark-mode .noti-cell-time, body.dark-mode .noti-cell-empty { color: var(--n-400); }
     body.dark-mode .noti-item-more { background: var(--n-800); border-color: var(--border-dark); color: var(--blue-200); }
     body.dark-mode .noti-panel-close { background: var(--n-800); border-color: var(--border-dark); color: var(--n-150); }
     body.dark-mode .noti-empty-state > span { background: var(--blue-900); }
+    /* 태블릿 이상에서는 표(6열)가 가로 스크롤 없이 들어가도록 알림 창을 넓힙니다 */
+    @media (min-width: 720px) {
+        .noti-panel { width: min(880px, calc(100vw - 48px)); max-height: min(680px, calc(100dvh - 88px)); }
+    }
     @keyframes notificationBadgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 
     /* 📊 오늘 · 누적 방문자 실시간 상시 플로팅 배지 (화면 좌측 상단 고정) */

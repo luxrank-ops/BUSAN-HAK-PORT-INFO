@@ -172,11 +172,11 @@ const NOTIFICATION_TYPE_STYLE = {
     AUTO_BLIND: { icon: "🛡️", tone: "neutral" }
 };
 
-// settings/emergency_notice.level(danger · warn · info) → 공지 강도 칩
+// settings/emergency_notice.level(danger · warn · info) → 공지 강도 칩 (label: 토스트·접근성용, short: 표의 '구분' 칸)
 const NOTIFICATION_LEVEL_STYLE = {
-    danger: { icon: "🚨", label: "긴급 공지", tone: "danger" },
-    warn: { icon: "⚠️", label: "주의 공지", tone: "warn" },
-    info: { icon: "📢", label: "안전·운영 공지", tone: "info" }
+    danger: { icon: "🚨", label: "긴급 공지", short: "긴급", tone: "danger" },
+    warn: { icon: "⚠️", label: "주의 공지", short: "주의", tone: "warn" },
+    info: { icon: "📢", label: "안전·운영 공지", short: "일반", tone: "info" }
 };
 
 // notifications.changes[].field → 항목 라벨과 표시 방식 (서버 detectVesselScheduleChanges 와 1:1)
@@ -190,20 +190,6 @@ const SCHEDULE_FIELD_META = {
 
 // 토스트에 실리는 본문 최대 길이 — 알림 창에서 전체를 보므로 토스트는 요약만 보냅니다.
 const NOTIFICATION_TOAST_BODY_LIMIT = 80;
-
-function notificationChipMeta(data) {
-    const type = String(data?.type || "");
-    if (type === "OPERATIONAL_NOTICE") {
-        const level = NOTIFICATION_LEVEL_STYLE[String(data?.level || "")] ? String(data.level) : "danger";
-        return { ...NOTIFICATION_LEVEL_STYLE[level], level };
-    }
-    const style = NOTIFICATION_TYPE_STYLE[type];
-    return {
-        icon: style?.icon || "🔔",
-        label: style ? notificationTypeLabel(type) : "새 알림",
-        tone: style?.tone || "neutral"
-    };
-}
 
 function stripLeadingEmoji(value) {
     return String(value || "").replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+[\s:·-]*/u, "").trim();
@@ -361,14 +347,11 @@ function parseAutoBlindBody(body) {
     return { category: match[1].trim(), author: match[2].trim(), reason: match[3].trim(), snippet: match[4].trim() };
 }
 
-function renderNotificationMetaRow(meta, timeLabel) {
-    const icon = meta.icon ? `<span aria-hidden="true">${meta.icon}</span>` : "";
-    return `
-        <div class="noti-item-meta">
-            <span class="noti-item-type noti-item-type--${meta.tone}">${icon}${escapeNotificationHtml(meta.label)}</span>
-            <time>${escapeNotificationHtml(timeLabel)}</time>
-        </div>`;
+function renderUnreadDot(isUnread) {
+    return isUnread ? '<span class="noti-unread-dot" title="새 알림" aria-label="새 알림"></span>' : "";
 }
+
+const NOTIFICATION_EMPTY_CELL = '<span class="noti-cell-empty">—</span>';
 
 function renderScheduleDiffChip(diffMinutes) {
     const label = formatScheduleDiffLabel(diffMinutes);
@@ -378,55 +361,79 @@ function renderScheduleDiffChip(diffMinutes) {
     return `<span class="noti-chip noti-chip--${tone}">${label}</span>`;
 }
 
-function renderScheduleChangeRow(change) {
-    const fieldMeta = SCHEDULE_FIELD_META[change.field] || { label: "변경", kind: "raw" };
-    if (fieldMeta.kind === "status") {
-        return `
-            <li class="noti-change">
-                <span class="noti-change-label">${fieldMeta.label}</span>
-                <span class="noti-chip noti-chip--${fieldMeta.tone}">${fieldMeta.text}</span>
-            </li>`;
-    }
-    if (fieldMeta.kind === "raw") {
-        const text = change.newValue || change.oldValue;
-        if (!text) return "";
-        return `
-            <li class="noti-change">
-                <span class="noti-change-label">${fieldMeta.label}</span>
-                <span class="noti-change-values"><span class="noti-value-new">${escapeNotificationHtml(text)}</span></span>
-            </li>`;
-    }
-    const [oldDisplay, newDisplay] = fieldMeta.kind === "time"
-        ? formatScheduleValuePair(change.oldValue, change.newValue)
-        : [change.oldValue, change.newValue];
-    const oldHtml = oldDisplay
-        ? `<span class="noti-value-old">${escapeNotificationHtml(oldDisplay)}</span><span class="noti-arrow" aria-hidden="true">→</span>`
-        : "";
-    return `
-        <li class="noti-change">
-            <span class="noti-change-label">${fieldMeta.label}</span>
-            <span class="noti-change-values">${oldHtml}<span class="noti-value-new">${escapeNotificationHtml(newDisplay || "—")}</span></span>
-            ${renderScheduleDiffChip(change.diffMinutes)}
-        </li>`;
+/** 표의 칸은 각각 따로 읽히므로 이전/이후 모두 "12/02 08:00" 형식으로 일관되게 보여 줍니다. */
+function formatScheduleCell(value) {
+    const parsed = parseScheduleDateTime(value);
+    if (!parsed) return String(value || "").trim();
+    return parsed.time ? `${parsed.date} ${parsed.time}` : parsed.date;
 }
 
-/** 선박 일정 변경: 선박명을 헤드라인으로, 바뀐 항목을 "출항 12/02 08:00 → 09:30 · 1시간 30분 지연" 행으로 */
-function renderScheduleChangeItem(data, metaRow, isUnread) {
+/** 변경 한 건 → 표의 네 칸(변경 · 변경 전 · 변경 후 · 지연/조기) */
+function scheduleChangeCells(change) {
+    const fieldMeta = SCHEDULE_FIELD_META[change.field] || { label: "변경", kind: "raw" };
+    if (fieldMeta.kind === "status") {
+        return {
+            field: escapeNotificationHtml(fieldMeta.label),
+            old: NOTIFICATION_EMPTY_CELL,
+            next: `<span class="noti-chip noti-chip--${fieldMeta.tone}">${fieldMeta.text}</span>`,
+            diff: NOTIFICATION_EMPTY_CELL
+        };
+    }
+    if (fieldMeta.kind === "raw") {
+        return {
+            field: escapeNotificationHtml(fieldMeta.label),
+            old: NOTIFICATION_EMPTY_CELL,
+            next: escapeNotificationHtml(change.newValue || change.oldValue) || NOTIFICATION_EMPTY_CELL,
+            diff: NOTIFICATION_EMPTY_CELL
+        };
+    }
+    const isTime = fieldMeta.kind === "time";
+    const format = (value) => (value ? escapeNotificationHtml(isTime ? formatScheduleCell(value) : value) : NOTIFICATION_EMPTY_CELL);
+    return {
+        field: escapeNotificationHtml(fieldMeta.label),
+        old: format(change.oldValue),
+        next: change.newValue ? format(change.newValue) : NOTIFICATION_EMPTY_CELL,
+        diff: renderScheduleDiffChip(change.diffMinutes) || NOTIFICATION_EMPTY_CELL
+    };
+}
+
+/**
+ * 선박 일정 변경 표 — 알림 한 건 = tbody 하나(행 묶음), 변경 항목마다 한 행.
+ * 첫 행에만 선박명·터미널·받은 시각을 싣고 이어지는 행은 비워 같은 선박의 추가 변경임을 보여 줍니다.
+ */
+function renderScheduleRowGroup(data, isUnread) {
+    const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
+    const timeCell = `<td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>`;
     const described = describeScheduleChange(data);
-    if (!described || !described.changes.length) return null;
-    const rows = described.changes.map(renderScheduleChangeRow).filter(Boolean).join("");
-    const terminalChip = described.terminal
+    if (!described || !described.changes.length) {
+        // 구조화 필드·본문 어느 쪽으로도 해석하지 못한 알림은 제목+본문을 한 행에 그대로 싣습니다.
+        const title = escapeNotificationHtml(String(data?.title || "").trim() || "알림");
+        const body = String(data?.body || "").trim();
+        return `
+            <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
+                <tr>
+                    <td class="noti-cell-fallback" colspan="5"><strong>${title}</strong>${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : ""}</td>
+                    ${timeCell}
+                </tr>
+            </tbody>`;
+    }
+    const vessel = escapeNotificationHtml(described.vesselName || "선박");
+    const terminal = described.terminal
         ? `<span class="noti-chip noti-chip--terminal">${escapeNotificationHtml(described.terminal)}</span>`
         : "";
-    return `
-        <article class="noti-item noti-item--schedule${isUnread ? " is-unread" : ""}">
-            <span class="noti-item-dot" aria-hidden="true"></span>
-            <div class="noti-item-content">
-                ${metaRow}
-                <h3 class="noti-item-headline"><span class="noti-vessel-name">${escapeNotificationHtml(described.vesselName || "선박")}</span>${terminalChip}</h3>
-                <ul class="noti-change-list">${rows}</ul>
-            </div>
-        </article>`;
+    const rows = described.changes.map((change, index) => {
+        const cells = scheduleChangeCells(change);
+        return `
+                <tr${index ? ' class="is-continuation"' : ""}>
+                    <td class="noti-cell-strong noti-cell-vessel">${index ? "" : `<div class="noti-vessel"><span class="noti-vessel-name">${vessel}</span>${terminal}</div>`}</td>
+                    <td class="noti-cell-sub">${cells.field}</td>
+                    <td class="noti-cell-muted">${cells.old}</td>
+                    <td class="noti-cell-key">${cells.next}</td>
+                    <td class="noti-cell-diff">${cells.diff}</td>
+                    ${index ? '<td class="noti-cell-time"></td>' : timeCell}
+                </tr>`;
+    }).join("");
+    return `<tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">${rows}</tbody>`;
 }
 
 /** 길고 넘치는 본문(공지 등)은 접어 두고 "더 보기" 로 펼칩니다. 버튼은 넘칠 때만 CSS 로 보입니다. */
@@ -436,76 +443,115 @@ function renderNotificationBody(body, extraClass = "") {
                 <button type="button" class="noti-item-more" onclick="toggleNotificationItem(this)" aria-expanded="false">더 보기</button>`;
 }
 
-function renderNoticeItem(data, metaRow, isUnread) {
+function renderNoticeRowGroup(data, isUnread) {
     const level = NOTIFICATION_LEVEL_STYLE[String(data?.level || "")] ? String(data.level) : "danger";
+    const levelMeta = NOTIFICATION_LEVEL_STYLE[level];
     const title = escapeNotificationHtml(String(data?.title || "").trim() || "안전·운영 공지");
     const body = String(data?.body || "").trim();
+    const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
     return `
-        <article class="noti-item noti-item--notice is-${level}${isUnread ? " is-unread" : ""}">
-            <span class="noti-item-dot" aria-hidden="true"></span>
-            <div class="noti-item-content">
-                ${metaRow}
-                <h3 class="noti-item-headline">${title}</h3>
-                ${body ? renderNotificationBody(body) : ""}
-            </div>
-        </article>`;
+            <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
+                <tr>
+                    <td class="noti-cell-level"><span class="noti-item-type noti-item-type--${levelMeta.tone}"><span aria-hidden="true">${levelMeta.icon}</span>${levelMeta.short}</span></td>
+                    <td class="noti-cell-strong">${title}</td>
+                    <td class="noti-cell-body">${body ? renderNotificationBody(body) : NOTIFICATION_EMPTY_CELL}</td>
+                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                </tr>
+            </tbody>`;
 }
 
-function renderAutoBlindItem(data, metaRow, isUnread) {
+function renderAutoBlindRowGroup(data, isUnread) {
     const parsed = parseAutoBlindBody(data?.body);
-    const facts = [
-        ["게시판", String(data?.category || parsed?.category || "").trim()],
-        ["작성자", String(parsed?.author || "").trim()],
-        ["사유", String(data?.reason || parsed?.reason || "").trim()],
-        ["내용", String(parsed?.snippet || "").trim()]
-    ].filter(([, value]) => Boolean(value));
-    const title = escapeNotificationHtml(stripLeadingEmoji(String(data?.title || "").trim()) || "커뮤니티 자동 숨김");
-    let details = "";
-    if (facts.length) {
-        details = `<dl class="noti-facts">${facts.map(([key, value]) => `<dt>${escapeNotificationHtml(key)}</dt><dd${key === "내용" ? ' class="is-muted"' : ""}>${escapeNotificationHtml(value)}</dd>`).join("")}</dl>`;
-    } else if (String(data?.body || "").trim()) {
-        details = renderNotificationBody(String(data.body).trim(), "noti-item-body--clamp-3");
-    }
+    const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
+    const cell = (value, className = "") => `<td${className ? ` class="${className}"` : ""}>${value ? escapeNotificationHtml(value) : NOTIFICATION_EMPTY_CELL}</td>`;
+    const snippet = String(parsed?.snippet || "").trim();
+    // 본문을 해석하지 못한 알림은 제목+본문을 '내용' 칸에 그대로 싣습니다.
+    const contentCell = parsed
+        ? cell(snippet, "noti-cell-body")
+        : `<td class="noti-cell-body"><strong>${escapeNotificationHtml(stripLeadingEmoji(String(data?.title || "").trim()) || "커뮤니티 자동 숨김")}</strong>${String(data?.body || "").trim() ? renderNotificationBody(String(data.body).trim(), "noti-item-body--clamp-3") : ""}</td>`;
     return `
-        <article class="noti-item noti-item--auto-blind${isUnread ? " is-unread" : ""}">
-            <span class="noti-item-dot" aria-hidden="true"></span>
-            <div class="noti-item-content">
-                ${metaRow}
-                <h3 class="noti-item-headline">${title}</h3>
-                ${details}
-            </div>
-        </article>`;
+            <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
+                <tr>
+                    ${cell(String(data?.category || parsed?.category || "").trim(), "noti-cell-strong")}
+                    ${cell(String(parsed?.author || "").trim(), "")}
+                    ${cell(String(data?.reason || parsed?.reason || "").trim(), "noti-cell-key")}
+                    ${contentCell}
+                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                </tr>
+            </tbody>`;
 }
 
-function renderGenericItem(data, metaRow, isUnread) {
+function renderGenericRowGroup(data, isUnread) {
     const title = escapeNotificationHtml(String(data?.title || "").trim() || "알림");
     const body = String(data?.body || "").trim();
+    const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
     return `
-        <article class="noti-item${isUnread ? " is-unread" : ""}">
-            <span class="noti-item-dot" aria-hidden="true"></span>
-            <div class="noti-item-content">
-                ${metaRow}
-                <h3 class="noti-item-headline">${title}</h3>
-                ${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : ""}
-            </div>
-        </article>`;
+            <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
+                <tr>
+                    <td class="noti-cell-strong">${title}</td>
+                    <td class="noti-cell-body">${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : NOTIFICATION_EMPTY_CELL}</td>
+                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                </tr>
+            </tbody>`;
 }
 
-/** 유형별로 핵심만 정리한 항목 HTML. 알 수 없는 유형은 제목+본문 기본 레이아웃으로 돌아갑니다. */
-function renderNotificationItem(data, isUnread) {
-    const meta = notificationChipMeta(data);
-    const metaRow = renderNotificationMetaRow(meta, notificationTimeLabel(data.createdAt || data.createdAtMs));
-    const type = String(data.type || "");
+/** 유형별 그룹 표시 순서. 목록에 없는 유형은 맨 뒤 '기타 알림' 으로 묶입니다. */
+const NOTIFICATION_GROUP_ORDER = ["SCHEDULE_CHANGE", "OPERATIONAL_NOTICE", "AUTO_BLIND"];
+
+function notificationGroupOrderIndex(type) {
+    const index = NOTIFICATION_GROUP_ORDER.indexOf(type);
+    return index === -1 ? NOTIFICATION_GROUP_ORDER.length : index;
+}
+
+function notificationGroupMeta(type) {
+    const style = NOTIFICATION_TYPE_STYLE[type];
+    return style
+        ? { icon: style.icon, label: notificationTypeLabel(type), tone: style.tone }
+        : { icon: "🔔", label: "기타 알림", tone: "neutral" };
+}
+
+/** 유형 하나 = 섹션 하나. 섹션 머리에 분류 칩·건수·새 알림 수, 아래에 해당 유형에 맞는 열 구성의 표. */
+function renderNotificationGroup(type, entries) {
+    const meta = notificationGroupMeta(type);
+    const unread = entries.filter((entry) => entry.isUnread).length;
+    const rowGroups = (renderer) => entries.map((entry) => renderer(entry.data, entry.isUnread)).join("");
+    let table = "";
     if (type === "SCHEDULE_CHANGE") {
-        const item = renderScheduleChangeItem(data, metaRow, isUnread);
-        if (item) return item;
+        table = `<table class="noti-table noti-table--schedule"><thead><tr><th scope="col">선박</th><th scope="col">변경</th><th scope="col">변경 전</th><th scope="col">변경 후</th><th scope="col">지연/조기</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderScheduleRowGroup)}</table>`;
+    } else if (type === "OPERATIONAL_NOTICE") {
+        table = `<table class="noti-table noti-table--notice"><thead><tr><th scope="col">구분</th><th scope="col">제목</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderNoticeRowGroup)}</table>`;
+    } else if (type === "AUTO_BLIND") {
+        table = `<table class="noti-table noti-table--auto-blind"><thead><tr><th scope="col">게시판</th><th scope="col">작성자</th><th scope="col">사유</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderAutoBlindRowGroup)}</table>`;
+    } else {
+        table = `<table class="noti-table noti-table--generic"><thead><tr><th scope="col">제목</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderGenericRowGroup)}</table>`;
     }
-    if (type === "OPERATIONAL_NOTICE") return renderNoticeItem(data, metaRow, isUnread);
-    if (type === "AUTO_BLIND") return renderAutoBlindItem(data, metaRow, isUnread);
-    return renderGenericItem(data, metaRow, isUnread);
+    return `
+        <section class="noti-group" data-type="${escapeNotificationHtml(type)}">
+            <div class="noti-group-head">
+                <span class="noti-item-type noti-item-type--${meta.tone}"><span aria-hidden="true">${meta.icon}</span>${escapeNotificationHtml(meta.label)}</span>
+                <span class="noti-group-count">${entries.length}건</span>
+                ${unread ? `<span class="noti-group-unread">새 알림 ${unread}건</span>` : ""}
+            </div>
+            <div class="noti-table-wrap">${table}</div>
+        </section>`;
 }
 
-/** 접힌 본문이 실제로 넘치는 항목에만 is-overflowing 을 달아 "더 보기" 버튼을 보이게 합니다. */
+/** 알림 목록 전체 = 유형별 섹션 모음. 각 섹션 안에서는 최신순(전달받은 순서)을 유지합니다. */
+function renderNotificationGroups(entries) {
+    const groups = new Map();
+    for (const entry of entries) {
+        const key = String(entry.data?.type || "");
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(entry);
+    }
+    const sections = [...groups.keys()]
+        .sort((left, right) => notificationGroupOrderIndex(left) - notificationGroupOrderIndex(right))
+        .map((key) => renderNotificationGroup(key, groups.get(key)))
+        .join("");
+    return `<div class="noti-groups">${sections}</div>`;
+}
+
+/** 접힌 본문이 실제로 넘치는 행에만 is-overflowing 을 달아 "더 보기" 버튼을 보이게 합니다. */
 function markOverflowingNotificationBodies(list) {
     if (!list || typeof list.querySelectorAll !== "function") return;
     let bodies;
@@ -517,15 +563,15 @@ function markOverflowingNotificationBodies(list) {
     if (!bodies || typeof bodies.forEach !== "function") return;
     bodies.forEach((body) => {
         if (typeof body.closest !== "function") return;
-        const item = body.closest(".noti-item");
-        if (item && body.scrollHeight > body.clientHeight + 1) item.classList.add("is-overflowing");
+        const row = body.closest("tr, .noti-item");
+        if (row && body.scrollHeight > body.clientHeight + 1) row.classList.add("is-overflowing");
     });
 }
 
 function toggleNotificationItem(button) {
-    const item = button && typeof button.closest === "function" ? button.closest(".noti-item") : null;
-    if (!item) return;
-    const expanded = item.classList.toggle("is-expanded");
+    const row = button && typeof button.closest === "function" ? button.closest("tr, .noti-item") : null;
+    if (!row) return;
+    const expanded = row.classList.toggle("is-expanded");
     button.setAttribute("aria-expanded", expanded ? "true" : "false");
     button.textContent = expanded ? "접기" : "더 보기";
 }
@@ -595,12 +641,13 @@ function renderNotificationRows(snapshot) {
     if (!docs.length) {
         html = '<div class="noti-empty-state"><span aria-hidden="true">✨</span><strong>도착한 알림이 없습니다.</strong><p>새 소식이 생기면 이 창으로 바로 알려드릴게요.</p></div>';
     } else {
-        docs.forEach((doc) => {
+        const entries = docs.map((doc) => {
             const data = doc.data() || {};
             const isUnread = !data.read;
             if (isUnread) unreadCount += 1;
-            html += renderNotificationItem(data, isUnread);
+            return { data, isUnread };
         });
+        html = renderNotificationGroups(entries);
     }
 
     const list = document.getElementById('notiList');
