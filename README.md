@@ -43,6 +43,7 @@
 
 1. **서버 검증(1순위)**: 브라우저가 `POST /api/screen-unlock` 으로 PIN 을 보내면, 서버가 환경변수 `SCREEN_LOCK_PIN` 과 상수 시간 비교로 검증하고 12시간 유효 토큰을 발급합니다. IP 당 10분에 10회로 시도 횟수가 제한됩니다.
 2. **오프라인 대비(2순위)**: 정적 호스팅·서버 장애 시에는 빌드 시 주입된 SHA-256 해시(`window.__SCREEN_LOCK_SHA256__`)와 비교합니다. 평문 PIN 은 번들에 없습니다.
+3. **⚓ 난작업 모선 등록 잠금(비밀번호)**: 선박 등록/수정 폼의 ⚓ 난작업 모선 체크와 `#난작업`/`#난작업 모선` 태그 칩은 비밀번호 인증을 통과한 세션(또는 관리자 로그인 세션)에서만 켜고 끌 수 있습니다. 검증은 `POST /api/nan-work-unlock`(1순위, 환경변수 `NAN_WORK_REGISTER_PIN`) → 빌드 주입 해시 `window.__NAN_WORK_PIN_SHA256__`(2순위)이고, 실제 기록은 Firestore 직접 쓰기 대신 인증 토큰을 실은 `POST /api/nan-work-ship` 으로 서버가 합니다. `firestore.rules` 의 `ships` 규칙이 클라이언트의 `nanWork:true`/`#난작업` 태그 직접 쓰기를 차단하므로 폼을 우회해도 등록되지 않습니다.
 
 | 환경변수 | 설명 |
 | --- | --- |
@@ -50,6 +51,7 @@
 | `ROSTER_FINDER_BETA_LOCK` (코드 상수) | 🔍 사진 명단(이름으로 선박 찾기) **테스트 잠금**. `public/js/roster-engine.js` 의 상수가 `true` 이면 비밀번호(화면 잠금 PIN)를 입력해야 열립니다. 전체 공개 시 `false` 로 변경 후 재배포하세요. |
 | `UNLOCK_TOKEN_SECRET` | 잠금 해제 토큰 서명 키(32자 이상 권장). 미설정 시 `SCREEN_LOCK_PIN` 사용 |
 | `EMERGENCY_NOTICE_PIN` | 🚨 긴급 플로팅 공지 작성 비밀번호. **지정하면 그 값만** 인정됩니다(화면 잠금 PIN 과 분리 운영). **미설정 시에는 `SCREEN_LOCK_PIN` 과 기본 관리자 PIN을 함께 인정**합니다 — 근무일지 잠금 비밀번호를 다른 값으로 바꾼 배포에서도 안내된 기본 비밀번호로 열 수 있습니다. 검증 경로는 `POST /api/emergency-unlock`(1순위) → 빌드 주입 해시 `window.__EMERGENCY_PIN_SHA256__` · `window.__SCREEN_LOCK_SHA256__` · `window.__EMERGENCY_DEFAULT_PIN_SHA256__`(2순위)입니다. |
+| `NAN_WORK_REGISTER_PIN` | ⚓ 난작업 모선 등록·해제 비밀번호. **지정하면 그 값만** 인정합니다. **미설정 시에는 긴급 공지 PIN 과 같은 집합**(`EMERGENCY_NOTICE_PIN` 지정 배포는 그 값, 아니면 `SCREEN_LOCK_PIN` + 기본 9445)을 인정합니다 — 긴급 공지를 쓸 수 있는 운영자라면 난작업 모선도 등록할 수 있습니다. 관리자 공통(마스터) 비밀번호는 항상 함께 인정됩니다. 검증 경로는 `POST /api/nan-work-unlock`(1순위) → 빌드 주입 해시 `window.__NAN_WORK_PIN_SHA256__`(2순위, 지정 배포에만 주입). |
 
 > **Vercel**: Project Settings → Environment Variables 에 등록하세요. 이제 Vercel 에서도 서버
 > API(Node 런타임 함수)가 동작하므로 **서버 검증(1순위)이 운영에서 실시간으로 작동**하고,

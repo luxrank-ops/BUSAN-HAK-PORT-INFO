@@ -37,11 +37,11 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.117">
+    <link rel="stylesheet" href="./css/app.css?v=2027.118">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.117"></script>
+<script src="./js/notifications.js?v=2027.118"></script>
 <!-- 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST. 본문 파싱 전에 판정합니다. -->
-<script src="./js/legacy-cutover.js?v=2027.117"></script></head>
+<script src="./js/legacy-cutover.js?v=2027.118"></script></head>
 <body data-app-view="legacy">
 <!-- 🚫 옛 주소 서비스 종료 안내 (2026-12-01 00:00 KST ~) — 이 주소로는 앱을 쓰지 않고 정중한 안내만 보여 줍니다.
      신 주소 URL·링크·닫기 버튼은 넣지 않습니다(사용자 지시 2026-11-30). 표시 여부는 js/legacy-cutover.js 가 켭니다. -->
@@ -967,7 +967,7 @@
                 </div>
                 <label class="board-nan-work-check" id="shipNanWorkRow" for="shipNanWork">
                     <input type="checkbox" id="shipNanWork" onchange="onShipNanWorkToggle(this.checked)">
-                    <span>⚓ <strong>난작업 모선</strong> — 체크하면 입항 전날(D-1) 오전 8시 푸시와 입항 알림창에 바로 반영되고, <code>#난작업</code> 태그가 함께 저장됩니다.</span>
+                    <span>⚓ <strong>난작업 모선</strong> — 체크하면 입항 전날(D-1) 오전 8시 푸시와 입항 알림창에 바로 반영되고, <code>#난작업</code> 태그가 함께 저장됩니다. <b>등록·해제는 비밀번호 인증이 필요합니다.</b></span>
                 </label>
                 <div class="board-composer-panel">
                     <div style="font-size:0.84rem; font-weight:900; color:var(--primary); margin-bottom:6px;">🏷️ 필수 장비 · 선박 특징 · 게시글 태그 (중복 선택 가능)</div>
@@ -2047,6 +2047,7 @@
 <div id="loginModal" class="modal-overlay" style="display:none;" onclick="closeLoginModal()"><div class="modal-content" onclick="event.stopPropagation()"><h3 style="font-weight:900;">🔐 근무일지 로그인/가입</h3><p style="font-weight:600;">닉네임과 비밀번호를 입력하세요.</p><input type="text" id="loginNick" class="input-field" placeholder="닉네임 (ID)"><input type="password" id="loginPw" class="input-field" placeholder="비밀번호"><button id="confirmLoginBtn" class="action-btn" onclick="confirmLoginAndSave(event)">확인 및 저장</button><button class="action-btn bg-cancel" onclick="closeLoginModal()">취소</button></div></div>
 <div id="workLogPinModal" class="modal-overlay" style="display:none;" onclick="closeWorkLogPinModal()"><div class="modal-content" onclick="event.stopPropagation()" style="max-width:380px;"><h3 style="margin-top:0; text-align:center; color:var(--primary); font-weight:900;">🔒 근무일지 보안 잠금</h3><p style="text-align:center; font-size:0.9rem; color:var(--text-sub); font-weight:700; margin-bottom:12px;">근무일지 열람 및 기록을 위해<br>보안 비밀번호(4자리)를 입력해 주세요.</p><input type="password" id="workLogPinInput" class="input-field" placeholder="비밀번호 입력" inputmode="numeric" maxlength="8" style="text-align:center; font-size:1.3rem; letter-spacing:6px; height:48px; border:2px solid var(--primary); margin-bottom:10px;" onkeydown="if(event.key==='Enter'){event.preventDefault();submitWorkLogPin();}"><div style="display:flex; gap:8px;"><button type="button" class="action-btn bg-submit" style="flex:2; margin-top:0;" onclick="submitWorkLogPin()">잠금 해제</button><button type="button" class="action-btn bg-cancel" style="flex:1; margin-top:0;" onclick="closeWorkLogPinModal()">취소</button></div></div></div>
 <div id="emergencyPinModal" class="modal-overlay" style="display:none;" onclick="closeEmergencyPinModal()"><div class="modal-content" onclick="event.stopPropagation()" style="max-width:380px;"><h3 style="margin-top:0; text-align:center; color:var(--danger); font-weight:900;">🚨 긴급 공지 관리자 인증</h3><p style="text-align:center; font-size:0.9rem; color:var(--text-sub); font-weight:700; margin-bottom:12px;">긴급 플로팅 공지는 관리자만 작성할 수 있습니다.<br>관리자 비밀번호를 입력해 주세요.</p><input type="password" id="emergencyPinInput" class="input-field" placeholder="관리자 비밀번호" inputmode="numeric" maxlength="12" style="text-align:center; font-size:1.3rem; letter-spacing:6px; height:48px; border:2px solid var(--danger); margin-bottom:6px;" onkeydown="if(event.key==='Enter'){event.preventDefault();submitEmergencyPin();}"><p style="margin:0 0 10px; font-size:0.76rem; line-height:1.45; color:var(--text-sub); font-weight:700;">💡 근무일지 잠금 비밀번호로도 인증할 수 있습니다.</p><div style="display:flex; gap:8px;"><button type="button" class="action-btn bg-submit" style="flex:2; margin-top:0;" onclick="submitEmergencyPin()">인증</button><button type="button" class="action-btn bg-cancel" style="flex:1; margin-top:0;" onclick="closeEmergencyPinModal()">취소</button></div></div></div>
+<div id="nanWorkPinModal" class="modal-overlay" style="display:none;" onclick="closeNanWorkPinModal()"><div class="modal-content" onclick="event.stopPropagation()" style="max-width:380px;"><h3 style="margin-top:0; text-align:center; color:var(--primary); font-weight:900;">⚓ 난작업 모선 등록 인증</h3><p style="text-align:center; font-size:0.9rem; color:var(--text-sub); font-weight:700; margin-bottom:12px;">난작업 모선 등록·해제는 비밀번호를 아는 사람만 할 수 있습니다.<br>비밀번호를 입력해 주세요.</p><input type="password" id="nanWorkPinInput" class="input-field" placeholder="비밀번호" inputmode="numeric" maxlength="12" style="text-align:center; font-size:1.3rem; letter-spacing:6px; height:48px; border:2px solid var(--primary); margin-bottom:6px;" onkeydown="if(event.key==='Enter'){event.preventDefault();submitNanWorkPin();}"><p style="margin:0 0 10px; font-size:0.76rem; line-height:1.45; color:var(--text-sub); font-weight:700;">💡 긴급 공지 비밀번호 또는 관리자 비밀번호로도 인증할 수 있습니다. 관리자로 로그인한 세션은 바로 진행됩니다.</p><div style="display:flex; gap:8px;"><button type="button" class="action-btn bg-submit" style="flex:2; margin-top:0;" onclick="submitNanWorkPin()">인증</button><button type="button" class="action-btn bg-cancel" style="flex:1; margin-top:0;" onclick="closeNanWorkPinModal()">취소</button></div></div></div>
 <div id="emergencyNoticeModal" class="modal-overlay" style="display:none;" onclick="closeEmergencyNoticeModal()">
     <div class="modal-content" onclick="event.stopPropagation()" style="max-width:520px;">
         <h3 style="margin:0 0 6px; color:var(--danger); font-weight:900;">🚨 긴급 플로팅 공지 (관리자 전용)</h3>
@@ -2334,22 +2335,22 @@
     </div>
 </div>
 
-<script src="./js/app.js?v=2027.117"></script>
-<script src="./js/roster-engine.js?v=2027.117"></script>
+<script src="./js/app.js?v=2027.118"></script>
+<script src="./js/roster-engine.js?v=2027.118"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.117"></script>
+<script src="./js/leader-access.js?v=2027.118"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.117"></script>
+<script src="./js/ships-board.js?v=2027.118"></script>
 
-<script src="./js/tab-views.js?v=2027.117"></script>
-<script src="./js/terminal-as.js?v=2027.117"></script>
-<script src="./js/want-board.js?v=2027.117"></script>
-<script src="./js/domain-migration.js?v=2027.117"></script>
-<script src="./js/overlay-guard.js?v=2027.117"></script>
-<script src="./js/rain-float.js?v=2027.117"></script>
-<script src="./js/nan-work-alert.js?v=2027.117"></script>
+<script src="./js/tab-views.js?v=2027.118"></script>
+<script src="./js/terminal-as.js?v=2027.118"></script>
+<script src="./js/want-board.js?v=2027.118"></script>
+<script src="./js/domain-migration.js?v=2027.118"></script>
+<script src="./js/overlay-guard.js?v=2027.118"></script>
+<script src="./js/rain-float.js?v=2027.118"></script>
+<script src="./js/nan-work-alert.js?v=2027.118"></script>
 </body>
 </html>
 

@@ -47,6 +47,43 @@ service cloud.firestore {
           (incoming().deletedBy is string && incoming().deletedBy.size() <= 64));
     }
 
+    // ⚓ 난작업 모선 표시(nanWork 플래그 · '#난작업'/'#난작업 모선' 태그)는 비밀번호 검증을 거친
+    // 서버 경로(POST /api/nan-work-ship · 관리자 SDK)만 바꿀 수 있습니다(2026-12-02 운영자 요청).
+    // 클라이언트는 새로 켜거나·끄거나·태그를 추가하거나·빼는 쓰기가 모두 거부되고,
+    // 이미 켜진 글의 값을 그대로 다시 쓰는(변경 없음) 저장은 허용합니다 — 구버전 앱이 자기 글을
+    // 고칠 때마다 막히지 않도록 하기 위해서입니다.
+    function hasNanWorkTag(tags) {
+      return tags is list && tags.hasAny(['#난작업', '#난작업 모선']);
+    }
+    function existingHasNanWorkTag() {
+      return 'tags' in existing() && hasNanWorkTag(existing().tags);
+    }
+    function existingIsNanWork() {
+      return ('nanWork' in existing() && existing().nanWork == true) || existingHasNanWorkTag();
+    }
+    function setsNanWorkOn() {
+      return 'nanWork' in incoming() && incoming().nanWork == true &&
+        !('nanWork' in existing() && existing().nanWork == true);
+    }
+    function clearsNanWork() {
+      return 'nanWork' in incoming() && incoming().nanWork == false &&
+        'nanWork' in existing() && existing().nanWork == true;
+    }
+    // 태그 추가는 이미 난작업 모선(플래그·태그)인 글에만 허용 — 사실상 변화가 없는 쓰기(구버전 앱의 수정 저장)용.
+    function addsNanWorkTag() {
+      return 'tags' in incoming() && hasNanWorkTag(incoming().tags) && !existingIsNanWork();
+    }
+    function removesNanWorkTag() {
+      return 'tags' in incoming() && !hasNanWorkTag(incoming().tags) && existingHasNanWorkTag();
+    }
+    function keepsNanWorkUntouched() {
+      return !setsNanWorkOn() && !clearsNanWork() && !addsNanWorkTag() && !removesNanWorkTag();
+    }
+    function isCleanNanWorkCreate() {
+      return (!('nanWork' in incoming()) || incoming().nanWork == false) &&
+        (!('tags' in incoming()) || !hasNanWorkTag(incoming().tags));
+    }
+
     function isValidBoardPost(data) {
       return data.nick is string && data.nick.size() <= 50 &&
         data.title is string && data.title.size() <= 200 &&
@@ -294,15 +331,19 @@ service cloud.firestore {
 
     match /ships/{shipId} {
       allow get, list: if isSignedIn();
+      // 난작업 모선 표시는 서버 경로로만 기록합니다 — 클라이언트 쓰기에는 nanWork:true / '#난작업' 태그가 없어야 합니다.
       allow create: if isSignedIn() && isValidId(shipId) &&
         incoming().shipName is string && incoming().shipName.size() <= 120 &&
         isSha256Hash(incoming().password) &&
         (!('views' in incoming()) || incoming().views == 0) &&
-        (!('authorUid' in incoming()) || incoming().authorUid == null || incoming().authorUid == request.auth.uid);
+        (!('authorUid' in incoming()) || incoming().authorUid == null || incoming().authorUid == request.auth.uid) &&
+        isCleanNanWorkCreate();
+      // 수정: 난작업 모선 표시(nanWork 플래그 · 태그)를 바꾸는 쓰기는 거부합니다(서버 전용).
       allow update: if isSignedIn() && isValidId(shipId) && (
         isValidViewCountIncrement() ||
         (isAuthorOrLegacy() && incoming().shipName is string && incoming().shipName.size() <= 120 &&
-          isSha256Hash(incoming().password) && incoming().password == existing().password) ||
+          isSha256Hash(incoming().password) && incoming().password == existing().password &&
+          keepsNanWorkUntouched()) ||
         (isAuthorOrLegacy() && isValidSoftDelete())
       );
       allow delete: if isAdmin();

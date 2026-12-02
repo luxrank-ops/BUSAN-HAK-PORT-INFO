@@ -807,7 +807,10 @@ test('배선: 폼 체크박스·모선 칩·저장 nanWork·버전·가드 스�
     assert.ok(html.includes('onchange="onShipNanWorkToggle(this.checked)"'), '체크박스 핸들러');
     assert.ok(html.includes('data-filter-tag="#난작업 모선"'), '#난작업 모선 필터 칩');
     assert.ok(html.includes('data-form-tag="#난작업 모선"'), '#난작업 모선 태그 칩');
-    assert.match(appJs, /nanWork: nanWork/, '저장 시 nanWork 플래그를 함께 기록');
+    // 난작업 모선 표시는 Firestore 직접 쓰기 대신, 비밀번호 인증 토큰을 실어 서버 경로(POST /api/nan-work-ship)로 기록합니다(2026-12-02 잠금).
+    assert.match(appJs, /nanWork: Boolean\(enabled\)/, '난작업 모선 플래그는 서버 경로 페이로드로 기록');
+    assert.ok(appJs.includes('const NAN_WORK_SHIP_ENDPOINT = "/api/nan-work-ship";'), '서버 기록 경로 상수');
+    assert.doesNotMatch(appJs, /nanWork: nanWork,\s*timestamp/, 'Firestore 직접 쓰기에 nanWork 플래그를 싣지 않음(rules 가 차단)');
     assert.ok(appJs.includes('function isShipNanWork('), '수정 화면 체크박스 복원');
     // 새 가드 스크립트는 index.html · APP_JS_FILES · 서비스워커 · 빌드/검증 목록에 함께 있어야 합니다
     assert.ok(APP_JS_FILES.includes('public/js/overlay-guard.js'));

@@ -159,7 +159,7 @@ const screenUnlockAttempts = new Map<string, { count: number; resetAt: number }>
  */
 function isScreenUnlockRateLimited(
   ip: string,
-  scope: 'screen' | 'emergency' | 'admin' | 'meal-upload' | 'worker' | 'anon' | 'ocr' = 'screen',
+  scope: 'screen' | 'emergency' | 'nan-work' | 'admin' | 'meal-upload' | 'worker' | 'anon' | 'ocr' = 'screen',
   maxAttempts: number = scope === 'anon' ? 120 : scope === 'worker' ? 20 : scope === 'ocr' ? 5 : SCREEN_UNLOCK_MAX_ATTEMPTS
 ): boolean {
   const now = Date.now();
@@ -303,6 +303,60 @@ export function issueScreenUnlockToken(): { token: string; expiresAt: number } {
     .update(`screen-unlock:${expiresAt}`)
     .digest('hex');
   return { token, expiresAt };
+}
+
+// --- ⚓ 난작업 모선 등록 잠금 (2026-12-02 운영자 요청: "난작업 모선 등록은 비번 걸어줘") ---
+// 우선순위: NAN_WORK_REGISTER_PIN 환경변수 → (미설정 시) 긴급 공지 PIN 집합
+//   (EMERGENCY_NOTICE_PIN 을 지정한 배포는 그 값만, 아니면 화면 잠금 PIN + 기본 9445).
+//   → 긴급 공지 작성과 같은 "운영자급" 비밀번호로 난작업 모선 등록도 열립니다.
+// 관리자 공통(마스터) 비밀번호는 설정과 무관하게 항상 함께 인정합니다.
+// (평문은 저장소에 두지 않습니다. 빌드 해시 폴백은 scripts/build-obfuscate.mjs 의 __NAN_WORK_PIN_SHA256__ 참고.)
+export const NAN_WORK_REGISTER_PIN = String(process.env.NAN_WORK_REGISTER_PIN || '').trim();
+
+/** 난작업 모선 등록에 인정되는 PIN 목록 — NAN_WORK_REGISTER_PIN 을 지정했으면 그 값만, 아니면 긴급 공지 PIN 집합. */
+export function getAcceptedNanWorkRegisterPins(): string[] {
+  if (NAN_WORK_REGISTER_PIN) return [NAN_WORK_REGISTER_PIN];
+  return getAcceptedEmergencyNoticePins();
+}
+
+/** 상수 시간 비교 — 난작업 모선 등록 권한용 PIN 검증 (후보 전체 + 관리자 마스터) */
+export function verifyNanWorkRegisterPin(pin: string): boolean {
+  let s = String(pin || '').trim();
+  s = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  s = s.replace(/\s+/g, '');
+  const input = s;
+  if (!input) return false;
+  const a = crypto.createHash('sha256').update(input, 'utf8').digest();
+  let matched = false;
+  for (const candidate of getAcceptedNanWorkRegisterPins()) {
+    const b = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+    if (crypto.timingSafeEqual(a, b)) matched = true;
+  }
+  if (matchesAdminMasterPasswordDigest(a)) matched = true;
+  return matched;
+}
+
+export function issueNanWorkUnlockToken(): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + SCREEN_UNLOCK_TOKEN_TTL_MS;
+  const sig = crypto
+    .createHmac('sha256', getScreenUnlockTokenSecret())
+    .update(`nan-work-unlock:${expiresAt}`)
+    .digest('hex');
+  return { token: `${expiresAt}.${sig}`, expiresAt };
+}
+
+export function verifyNanWorkUnlockToken(rawToken: string, nowMs: number = Date.now()): boolean {
+  const cleaned = String(rawToken || '').trim().replace(/^Bearer\s+/i, '').trim();
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx <= 0) return false;
+  const expiresStr = cleaned.slice(0, dotIdx);
+  const sigHex = cleaned.slice(dotIdx + 1);
+  if (!/^\d{10,16}$/.test(expiresStr) || !/^[a-fA-F0-9]{64}$/.test(sigHex)) return false;
+  const expiresAt = Number(expiresStr);
+  if (!Number.isFinite(expiresAt) || expiresAt <= nowMs || expiresAt > nowMs + SCREEN_UNLOCK_TOKEN_TTL_MS + 60_000) return false;
+  const expected = crypto.createHmac('sha256', getScreenUnlockTokenSecret())
+    .update(`nan-work-unlock:${expiresAt}`).digest();
+  return crypto.timingSafeEqual(expected, Buffer.from(sigHex, 'hex'));
 }
 
 // --- 🔐 운영 관리자 인증 및 무상태(Stateless) HMAC 관리자 토큰 ---
@@ -5490,6 +5544,111 @@ app.get('/api/nan-work-alerts', async (req, res) => {
   } catch (error: any) {
     res.status(500).json({ ok: false, error: error?.message || 'Failed to build nan-work alerts' });
   }
+});
+
+// ----------------------------------------------------------------------------
+// 🔒 난작업 모선 등록 잠금 (2026-12-02 운영자 요청: "난작업 모선 등록은 비번 걸어줘")
+//
+//   · 선박 등록/수정 폼의 '⚓ 난작업 모선' 체크(또는 '#난작업' 태그)는 비밀번호를 통과한 사람만
+//     바꿀 수 있습니다. 비밀번호는 서버 환경변수(NAN_WORK_REGISTER_PIN → 긴급 공지 PIN 집합)로만
+//     검증하며, 평문은 소스에 없습니다.
+//   · 1) POST /api/nan-work-unlock {pin} → 12시간 HMAC 토큰
+//   · 2) POST /api/nan-work-ship  {shipId, nanWork} (Authorization: 토큰 또는 관리자 세션)
+//        → 서버가 ships/{id} 의 nanWork 플래그와 '#난작업' 태그를 함께 기록합니다.
+//   · firestore.rules 는 클라이언트의 nanWork:true / '#난작업' 태그 직접 쓰기를 차단하므로,
+//     비밀번호를 모르면 폼을 우회해도 등록할 수 없습니다(관리자 SDK 쓰기만 통과).
+// ----------------------------------------------------------------------------
+
+/** 클라이언트 세션(화면)에서 넘어온 선박 글 ID 검증 — firestore.rules 의 isValidId 과 같은 형식 */
+function isValidNanWorkShipId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_\-가-힣.]{1,128}$/.test(value);
+}
+
+app.post('/api/nan-work-unlock', (req, res) => {
+  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+  // 다른 잠금과 별도 버킷 — 근무일지·긴급 공지 시도 실패가 난작업 등록 인증을 막지 않도록 합니다.
+  if (isScreenUnlockRateLimited(ip, 'nan-work')) {
+    res.status(429).json({ ok: false, error: 'too_many_attempts' });
+    return;
+  }
+  const rawPin = String((req.body && (req.body as { pin?: unknown }).pin) ?? '');
+  const pin = rawPin.trim();
+  if (!pin) {
+    res.status(400).json({ ok: false, error: 'missing_pin' });
+    return;
+  }
+  if (!verifyNanWorkRegisterPin(pin)) {
+    res.status(401).json({ ok: false, error: 'invalid_pin' });
+    return;
+  }
+  const { token, expiresAt } = issueNanWorkUnlockToken();
+  res.json({ ok: true, token, expiresAt });
+});
+
+// 난작업 모선 표시 켜기/끄기 — 인증된 난작업 등록 토큰 또는 관리자 세션 토큰 필요.
+app.post('/api/nan-work-ship', async (req, res) => {
+  const token = String(req.headers.authorization || '');
+  const isAdminSession = verifyAdminSessionToken(token);
+  if (!verifyNanWorkUnlockToken(token) && !isAdminSession) {
+    res.status(401).json({ ok: false, error: 'unauthorized' });
+    return;
+  }
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const shipId = String(body.shipId ?? '').trim();
+  if (!isValidNanWorkShipId(shipId)) {
+    res.status(400).json({ ok: false, error: 'invalid_ship_id' });
+    return;
+  }
+  if (typeof body.nanWork !== 'boolean') {
+    res.status(400).json({ ok: false, error: 'missing_nan_work' });
+    return;
+  }
+  const enabled = body.nanWork;
+  // 감사(audit) 기록용 — 로그인한 근로자 세션이면 닉네임을 남깁니다(검증 실패 시 미기록).
+  let workerId = '';
+  try {
+    const verified = verifyWorkerSessionToken(String(req.headers['x-worker-session'] || ''));
+    if (verified?.workerId) workerId = String(verified.workerId).slice(0, 64);
+  } catch (_) { /* 미기록 */ }
+  try {
+    const db = resolveServerFirestore();
+    if (!db) {
+      res.status(503).json({ ok: false, error: 'firebase_unavailable' });
+      return;
+    }
+    const ref = db.collection('ships').doc(shipId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      res.status(404).json({ ok: false, error: 'ship_not_found' });
+      return;
+    }
+    const data = (snap.data() || {}) as Record<string, unknown>;
+    const prevTags = Array.isArray(data.tags) ? data.tags.filter((t): t is string => typeof t === 'string') : [];
+    const isNanTag = (t: string) => t === NAN_WORK_TAG || t === NAN_WORK_SHIP_TAG;
+    const baseTags = prevTags.filter((t) => !isNanTag(t));
+    const tags = enabled ? [...baseTags, NAN_WORK_TAG] : baseTags;
+    const audit: Record<string, unknown> = {
+      nanWork: enabled,
+      tags,
+      nanWorkUpdatedAt: FieldValue.serverTimestamp()
+    };
+    if (workerId) audit.nanWorkUpdatedBy = workerId;
+    else if (isAdminSession) audit.nanWorkUpdatedBy = 'admin';
+    await ref.set(audit, { merge: true });
+    // 입항 알림 목록은 60초 캐시 — 등록·해제가 바로 반영되도록 캐시를 비웁니다.
+    nanWorkAlertsCache = { at: 0, key: '', payload: null };
+    res.json({ ok: true, shipId, nanWork: enabled, tags });
+  } catch (err: any) {
+    console.error('[NAN-WORK] 모선 등록 실패:', err?.message || err);
+    res.status(500).json({ ok: false, error: err?.message || 'nan_work_ship_update_failed' });
+  }
+});
+
+app.get('/api/nan-work-unlock', (_req, res) => {
+  res.status(405).json({ ok: false, error: 'method_not_allowed', hint: 'Use POST with {pin}' });
+});
+app.get('/api/nan-work-ship', (_req, res) => {
+  res.status(405).json({ ok: false, error: 'method_not_allowed', hint: 'Use POST with {shipId, nanWork}' });
 });
 
 // ----------------------------------------------------------------------------

@@ -109,6 +109,8 @@ const EXPECTED_API_ROUTES = [
   'POST /api/emergency-unlock',
   'POST /api/emergency-notifications',
   'PUT /api/emergency-notifications',
+  'POST /api/nan-work-unlock',
+  'POST /api/nan-work-ship',
   'POST /api/auth-session',
   'GET /api/roster-ocr-config',
   'POST /api/roster-ocr-run',
