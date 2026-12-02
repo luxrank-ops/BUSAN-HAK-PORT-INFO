@@ -3866,7 +3866,7 @@ function maybeShowHanjinOrderAlert() {
     const modal = document.getElementById("hanjinOrderAlert");
     if (!modal || modal.style.display === "flex") return;
     // 다른 모달(긴급 공지·식단·화면 잠금 등)이 떠 있으면 방해하지 않고 다음 기회에 띄웁니다.
-    const busy = ["hjncMealModal", "imageModal", "workLogPinModal", "emergencyPinModal", "hanjinOrderModal"].some((id) => {
+    const busy = ["hjncMealModal", "imageModal", "workLogPinModal", "emergencyPinModal", "nanWorkPinModal", "hanjinOrderModal"].some((id) => {
         const el = document.getElementById(id);
         return el && el.style.display === "flex";
     });
@@ -9787,9 +9787,174 @@ function setShipDifficulty(level) {
         btn.classList.toggle("active", idx < num);
     });
 }
+/* ══════════════════════════════════════════════════════════════════════
+   🔒 난작업 모선 등록 잠금 (2026-12-02 운영자 요청: "난작업 모선 등록은 비번 걸어줘")
+   - 선박 등록/수정 폼의 '⚓ 난작업 모선' 체크와 '#난작업'/'#난작업 모선' 태그 칩은 비밀번호 인증을
+     통과한 세션(또는 관리자 세션)에서만 바꿀 수 있습니다 — 켜기·끄기 모두.
+   - 검증: 서버 POST /api/nan-work-unlock (1순위, 환경변수 NAN_WORK_REGISTER_PIN → 긴급 공지 PIN 집합)
+          → 빌드 주입 해시 window.__NAN_WORK_PIN_SHA256__ 등 (2순위, 오프라인 대비)
+   - 기록: nanWork 플래그·'#난작업' 태그는 Firestore 에 직접 쓰지 않고(firestore.rules 가 차단)
+     인증 토큰을 실어 POST /api/nan-work-ship 으로 서버가 기록합니다.
+   ══════════════════════════════════════════════════════════════════════ */
+const NAN_WORK_UNLOCK_ENDPOINT = "/api/nan-work-unlock";
+const NAN_WORK_SHIP_ENDPOINT = "/api/nan-work-ship";
+const NAN_WORK_UNLOCK_SESSION_KEY = "nanWorkRegisterUnlocked";
+const NAN_WORK_UNLOCK_TOKEN_SESSION_KEY = "nanWorkRegisterUnlockToken";
+let isNanWorkRegisterUnlocked = readSessionValue(NAN_WORK_UNLOCK_SESSION_KEY) === "1";
+let pendingNanWorkUnlockAction = null;
+
+/** 빌드가 주입한 해시 후보 — NAN_WORK_REGISTER_PIN 을 지정한 배포는 그 해시만, 아니면 긴급 공지 해시 집합(server.ts 과 같은 규칙) */
+function getNanWorkPinHashCandidates() {
+    if (typeof window === "undefined") return [];
+    const explicit = String(window.__NAN_WORK_PIN_SHA256__ || "").trim().toLowerCase();
+    const raw = explicit
+        ? [ADMIN_MASTER_PW_HASH, explicit]
+        : [ADMIN_MASTER_PW_HASH, window.__EMERGENCY_PIN_SHA256__, window.__SCREEN_LOCK_SHA256__, window.__EMERGENCY_DEFAULT_PIN_SHA256__];
+    const unique = [];
+    raw.forEach(value => {
+        const hash = String(value || "").trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(hash) && !unique.includes(hash)) unique.push(hash);
+    });
+    return unique;
+}
+
+async function verifyNanWorkRegisterPin(pin) {
+    const value = (typeof normalizePinInput === "function" ? normalizePinInput(pin) : String(pin || "").trim());
+    if (!value) return { ok: false, reason: "empty" };
+
+    // 1순위 — 서버 검증 (평문은 서버 환경변수 NAN_WORK_REGISTER_PIN 에만 존재)
+    let rateLimited = false;
+    try {
+        const res = await fetchPortApiJson(NAN_WORK_UNLOCK_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin: value })
+        });
+        if (res && !res.networkError) {
+            if (res.status === 200 && res.data && res.data.ok === true) return { ok: true, token: String(res.data.token || "server") };
+            // 서버가 명확히 "틀림"(401/400)이라고 판정하면 폴백하지 않습니다.
+            if (res.status === 401 || res.status === 400) return { ok: false, reason: "invalid_pin" };
+            // 429 는 "시도가 너무 잦다" — 올바른 비밀번호까지 잠기지 않도록 해시 폴백으로 한 번 더 확인합니다.
+            if (res.status === 429) rateLimited = true;
+        }
+    } catch (e) {
+        // 정적 호스팅·오프라인 → 아래 해시 폴백
+    }
+
+    // 2순위 — 빌드 시 주입된 해시(scripts/build-obfuscate.mjs)
+    const candidates = getNanWorkPinHashCandidates();
+    if (candidates.length > 0) {
+        try {
+            const digest = String(await sha256Hex(value) || "").toLowerCase();
+            if (digest && candidates.includes(digest)) return { ok: true, token: "local" };
+        } catch (e) { }
+        return { ok: false, reason: rateLimited ? "rate_limited" : "invalid_pin" };
+    }
+    return { ok: false, reason: rateLimited ? "rate_limited" : "no_verifier" };
+}
+
+/** 난작업 모선 표시 변경 요청에 실을 인증 헤더 — 없으면 변경 불가(비밀번호 창을 띄워야 함) */
+function nanWorkUnlockHeaders() {
+    if (isNanWorkRegisterUnlocked) {
+        const token = readSessionValue(NAN_WORK_UNLOCK_TOKEN_SESSION_KEY) || "";
+        return token ? { "Authorization": token } : null;
+    }
+    // 관리자로 로그인한 세션은 비밀번호 없이도 가능(서버가 관리자 세션 토큰을 인정).
+    if (isAdminSessionVerified) {
+        const token = sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY) || "";
+        if (token) return { "Authorization": token };
+    }
+    return null;
+}
+function isNanWorkChangeAllowed() {
+    return Boolean(nanWorkUnlockHeaders());
+}
+/** 인증 통과 세션이면 바로 실행, 아니면 비밀번호 창을 띄우고 통과 시 실행 */
+function requestNanWorkUnlock(action) {
+    if (isNanWorkChangeAllowed()) { action(); return; }
+    openNanWorkPinModal(action);
+}
+
+function openNanWorkPinModal(onUnlocked) {
+    pendingNanWorkUnlockAction = typeof onUnlocked === "function" ? onUnlocked : null;
+    const modal = document.getElementById("nanWorkPinModal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    const input = document.getElementById("nanWorkPinInput");
+    if (input) { input.value = ""; setTimeout(() => input.focus(), 50); }
+}
+function closeNanWorkPinModal() {
+    const modal = document.getElementById("nanWorkPinModal");
+    if (modal) modal.style.display = "none";
+    pendingNanWorkUnlockAction = null;
+}
+function clearNanWorkUnlockSession() {
+    isNanWorkRegisterUnlocked = false;
+    try {
+        sessionStorage.removeItem(NAN_WORK_UNLOCK_SESSION_KEY);
+        sessionStorage.removeItem(NAN_WORK_UNLOCK_TOKEN_SESSION_KEY);
+    } catch (e) { }
+}
+async function submitNanWorkPin() {
+    const input = document.getElementById("nanWorkPinInput");
+    const value = String(input?.value || "").trim();
+    if (!value) return showToast("⚠️ 비밀번호를 입력해 주세요.");
+    const result = await verifyNanWorkRegisterPin(value);
+    if (result.ok) {
+        isNanWorkRegisterUnlocked = true;
+        writeSessionValue(NAN_WORK_UNLOCK_SESSION_KEY, "1");
+        if (result.token && result.token !== "local") writeSessionValue(NAN_WORK_UNLOCK_TOKEN_SESSION_KEY, result.token);
+        const action = pendingNanWorkUnlockAction;
+        closeNanWorkPinModal();
+        if (typeof action === "function") action();
+        return;
+    }
+    if (input) input.value = "";
+    if (result.reason === "rate_limited") return showToast("⚠️ 시도 횟수가 많습니다. 잠시 후 다시 시도해 주세요.");
+    if (result.reason === "no_verifier") {
+        console.error("[보안] 난작업 모선 등록 인증 수단이 없습니다 — 서버(/api/nan-work-unlock)와 빌드 해시가 모두 없습니다.");
+        return showToast("⚠️ 인증 서버에 연결할 수 없습니다. 관리자에게 문의해 주세요.");
+    }
+    showToast("❌ 비밀번호가 올바르지 않습니다. 난작업 모선 등록 비밀번호(또는 긴급 공지·관리자 비밀번호)로 시도해 주세요.");
+}
+
+/**
+ * 난작업 모선 표시를 서버 경로(POST /api/nan-work-ship)로 기록 — nanWork 플래그와 '#난작업' 태그를 함께 맞춥니다.
+ * @returns {Promise<{ok: boolean, reason?: string}>}
+ */
+async function setShipNanWorkViaServer(shipId, enabled) {
+    const headers = nanWorkUnlockHeaders();
+    if (!headers) return { ok: false, reason: "unauthorized" };
+    headers["Content-Type"] = "application/json";
+    // 감사 기록용 — 로그인한 근로자 세션(서명 토큰)이 있으면 닉네임을 남깁니다.
+    try {
+        const workerToken = localStorage.getItem(WORKER_SESSION_TOKEN_KEY) || "";
+        if (workerToken) headers["X-Worker-Session"] = workerToken;
+    } catch (e) { }
+    const res = await fetchPortApiJson(NAN_WORK_SHIP_ENDPOINT, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ shipId, nanWork: Boolean(enabled) })
+    });
+    if (!res || res.networkError) return { ok: false, reason: "network" };
+    if (res.status === 401) {
+        // 토큰 만료 — 세션 표시를 지우고 다시 인증받도록 합니다.
+        clearNanWorkUnlockSession();
+        return { ok: false, reason: "unauthorized" };
+    }
+    if (res.status !== 200 || !res.data || res.data.ok !== true) return { ok: false, reason: "server", status: res.status };
+    return { ok: true };
+}
+
 function toggleShipFormTag(tag) {
+    const nanTag = normalizeNanWorkTag(tag);
+    // '#난작업'/'#난작업 모선' 칩은 비밀번호 인증을 거친 세션에서만 바꿉니다.
+    if (nanTag && !isNanWorkChangeAllowed()) {
+        requestNanWorkUnlock(() => toggleShipFormTag(nanTag));
+        return;
+    }
     // #난작업 과 #난작업 모선 은 같은 태그로 봅니다(운영자 요청 2026-12-01).
-    const normalized = normalizeNanWorkTag(tag) || tag;
+    const normalized = nanTag || tag;
     const idx = selectedShipFormTags.indexOf(normalized);
     if (idx >= 0) selectedShipFormTags.splice(idx, 1);
     else selectedShipFormTags.push(normalized);
@@ -9822,7 +9987,18 @@ function setShipNanWorkSelection(on) {
     syncShipFormTagUI();
 }
 function onShipNanWorkToggle(on) {
-    setShipNanWorkSelection(!!on);
+    const target = Boolean(on);
+    const wasSelected = selectedShipFormTags.includes('#난작업');
+    if (target === wasSelected) return;
+    // 켜기·끄기 모두 비밀번호 인증이 필요합니다 — 통과하기 전에는 체크 상태를 되돌려 둡니다.
+    if (!isNanWorkChangeAllowed()) {
+        const box = document.getElementById('shipNanWork');
+        if (box) box.checked = wasSelected;
+        syncShipFormTagUI();
+        requestNanWorkUnlock(() => setShipNanWorkSelection(target));
+        return;
+    }
+    setShipNanWorkSelection(target);
 }
 function syncShipFormTagUI() {
     document.querySelectorAll("#shipFormTagList [data-form-tag]").forEach(btn => {
@@ -9998,18 +10174,28 @@ async function addShipInfo() {
     const c = document.getElementById('shipOnboard').value.trim();
     const p = document.getElementById('shipPw').value.trim();
     const diff = parseInt(document.getElementById('shipDifficultyInput')?.value || '3', 10) || 3;
-    // 난작업 모선 — 체크박스 또는 '#난작업'/'#난작업 모선' 태그로 선택하면 nanWork: true 로 저장합니다.
-    // (태그 표기는 '#난작업' 하나로 통일 — 기존 13척·입항 알림 API 쿼리와 같은 값)
+    // 난작업 모선 — 체크박스 또는 '#난작업'/'#난작업 모선' 태그로 선택합니다.
+    // · 켜기·끄기는 비밀번호 인증을 거친 세션에서만 가능합니다(onShipNanWorkToggle · toggleShipFormTag).
+    // · 실제 기록(nanWork 플래그 · '#난작업' 태그)은 Firestore 직접 쓰기가 아니라 인증 토큰을 실은
+    //   POST /api/nan-work-ship 로 서버가 합니다 — firestore.rules 가 클라이언트의 직접 쓰기를 차단합니다.
+    // · 이미 난작업 모선인 글을 바꾸지 않고 그대로 저장할 때는 태그만 그대로 싣어(규칙 허용) 서버 호출을 생략합니다.
     const nanWorkChecked = Boolean(document.getElementById('shipNanWork')?.checked);
     let tags = [...new Set([...selectedShipFormTags].map(tag => normalizeNanWorkTag(tag) || tag))];
-    const nanWorkTagged = tags.includes('#난작업');
-    const nanWork = nanWorkChecked || nanWorkTagged;
-    if (nanWork && !nanWorkTagged) tags.push('#난작업');
-    if (!nanWork) tags = tags.filter(tag => tag !== '#난작업');
+    const nanWork = nanWorkChecked || tags.includes('#난작업');
+    const editingShip = currentEditShipId ? (allShipsData || []).find(s => s.id === currentEditShipId) : null;
+    const existingNanWork = editingShip ? isShipNanWork(editingShip) : false;
+    const keepNanWorkTag = nanWork && existingNanWork;
+    if (!keepNanWorkTag) tags = tags.filter(tag => tag !== '#난작업');
+    const nanWorkChanged = nanWork !== existingNanWork;
     const f = document.getElementById('shipFileInput').files[0];
     const btn = document.getElementById('shipSubmitBtn');
     if (!n || !p) return alert("선박명과 비밀번호는 필수입니다!");
     if (!normalizeVesselInfoName(n)) return alert("유효한 선박명을 입력해 주세요.");
+    if (nanWorkChanged && !isNanWorkChangeAllowed()) {
+        // 표시를 바꾸려는데 인증이 없는 세션(만료 등) — 비밀번호를 받은 뒤 처음부터 다시 저장합니다.
+        requestNanWorkUnlock(() => addShipInfo());
+        return;
+    }
 
     btn.innerText = "중복 확인 중...";
     btn.disabled = true;
@@ -10041,6 +10227,7 @@ async function addShipInfo() {
 
     btn.innerText = "서버 기록 중...";
     const pwHash = (/^[a-f0-9]{64}$/i.test(p)) ? p.toLowerCase() : (await sha256Hex(p));
+    const editShipId = currentEditShipId || "";
     const finalizeSave = (url) => {
         const shipData = {
             shipName: n,
@@ -10048,17 +10235,15 @@ async function addShipInfo() {
             password: pwHash,
             difficulty: diff,
             tags: tags,
-            // 난작업 모선 여부 — 입항 알림(/api/nan-work-alerts)과 '#난작업' 필터가 이 값을 먼저 봅니다.
-            nanWork: nanWork,
+            // 난작업 모선 여부(nanWork)는 여기에 싣지 않습니다 — 비밀번호 인증 토큰으로 POST /api/nan-work-ship 에서 서버가 기록합니다.
             timestamp: firebase.firestore.FieldValue.serverTimestamp()
         };
         if (url) shipData.imageUrl = url;
-        if (!currentEditShipId) {
+        if (!editShipId) {
             const creatorUid = (auth && auth.currentUser && auth.currentUser.uid) || (currentAuthUser && currentAuthUser.uid) || null;
             if (creatorUid) shipData.authorUid = creatorUid;
         }
-        let task = currentEditShipId ? db.collection("ships").doc(currentEditShipId).update(shipData) : db.collection("ships").add(shipData);
-        task.then(() => {
+        const finishSave = () => {
             const linkedRegistration = pendingShipInfoRegistration;
             const linkedByVesselFlow =
                 linkedRegistration &&
@@ -10072,11 +10257,30 @@ async function addShipInfo() {
 
             showToast(linkedByVesselFlow
                 ? "🚢 선박 정보 신규 등록 및 임금계산기·근무일지 연동이 완료되었습니다."
-                : "성공적으로 기록되었습니다.");
+                : (nanWorkChanged
+                    ? (nanWork ? "⚓ 난작업 모선으로 등록되었습니다. 입항 전날 오전 8시 푸시 대상에 반영됩니다." : "난작업 모선 표시를 해제했습니다.")
+                    : "성공적으로 기록되었습니다."));
             resetShipForm();
             btn.innerText = "등록/수정";
             btn.disabled = false;
-        }).catch(err => {
+        };
+        // 난작업 모선 표시가 바뀌었으면 선박 글 저장 뒤 서버 경로로 플래그·태그를 함께 맞춥니다.
+        const syncNanWork = (shipId) => {
+            if (!nanWorkChanged || !shipId) { finishSave(); return; }
+            btn.innerText = nanWork ? "난작업 모선 등록 중..." : "난작업 모선 해제 중...";
+            setShipNanWorkViaServer(shipId, nanWork).then((result) => {
+                if (!result.ok) {
+                    showToast(result.reason === "unauthorized"
+                        ? "⚠️ 난작업 모선 인증이 만료되었습니다. 선박은 저장되었으니 비밀번호를 다시 입력해 표시를 저장해 주세요."
+                        : "⚠️ 선박은 저장되었지만 난작업 모선 표시를 서버에 전달하지 못했습니다. 네트워크를 확인해 다시 시도해 주세요.");
+                }
+                finishSave();
+            });
+        };
+        const task = editShipId
+            ? db.collection("ships").doc(editShipId).update(shipData).then(() => syncNanWork(editShipId))
+            : db.collection("ships").add(shipData).then((ref) => syncNanWork(ref && ref.id ? ref.id : ""));
+        task.catch(err => {
             alert("실패: " + err.message);
             btn.disabled = false;
         });

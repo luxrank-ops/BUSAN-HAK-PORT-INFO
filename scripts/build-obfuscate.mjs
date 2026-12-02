@@ -117,7 +117,7 @@ function normalizePinForHash(pin) {
   s = s.replace(/\s+/g, '');
   return s;
 }
-function transformHtml(html, screenLockPin, emergencyPin = screenLockPin, emergencyDefaultPin = '', screenDefaultPin = '') {
+function transformHtml(html, screenLockPin, emergencyPin = screenLockPin, emergencyDefaultPin = '', screenDefaultPin = '', nanWorkPin = '') {
   const normScreenPin = normalizePinForHash(screenLockPin);
   const normEmergencyPin = normalizePinForHash(emergencyPin);
   const sha256 = createHash('sha256').update(normScreenPin, 'utf8').digest('hex');
@@ -130,6 +130,10 @@ function transformHtml(html, screenLockPin, emergencyPin = screenLockPin, emerge
   const normScreenDefault = normalizePinForHash(screenDefaultPin);
   const screenDefaultSha256 = normScreenDefault
     ? createHash('sha256').update(normScreenDefault, 'utf8').digest('hex')
+    : '';
+  const normNanWorkPin = normalizePinForHash(nanWorkPin);
+  const nanWorkSha256 = normNanWorkPin
+    ? createHash('sha256').update(normNanWorkPin, 'utf8').digest('hex')
     : '';
   const configScript = [
     '<script>',
@@ -148,6 +152,14 @@ function transformHtml(html, screenLockPin, emergencyPin = screenLockPin, emerge
       ? [
           '/* 긴급 공지 기본 관리자 PIN 해시 — EMERGENCY_NOTICE_PIN 미설정 배포에서만 주입됩니다. */',
           `window.__EMERGENCY_DEFAULT_PIN_SHA256__="${fallbackSha256}";`
+        ]
+      : []),
+    // ⚓ 난작업 모선 등록 잠금 해시 — NAN_WORK_REGISTER_PIN 을 지정한 배포에서만 주입됩니다.
+    //    미지정 배포에서는 서버와 같은 규칙으로 긴급 공지 PIN 집합(위 해시들)을 그대로 인정합니다.
+    ...(nanWorkSha256
+      ? [
+          '/* ⚓ 난작업 모선 등록 잠금 해시 (서버 환경변수 NAN_WORK_REGISTER_PIN). */',
+          `window.__NAN_WORK_PIN_SHA256__="${nanWorkSha256}";`
         ]
       : []),
     '</script>'
@@ -240,6 +252,10 @@ async function main() {
   // EMERGENCY_NOTICE_PIN 을 따로 지정하지 않은 배포에서만, 기본 관리자 PIN(9445)도 인정합니다.
   // (서버 server.ts 의 getAcceptedEmergencyNoticePins() 와 동일한 규칙 — 반드시 함께 바꿔야 합니다.)
   const emergencyDefaultPin = explicitEmergencyPin ? '' : DEFAULT_EMERGENCY_PIN;
+  // 난작업 모선 등록 비밀번호: NAN_WORK_REGISTER_PIN 을 지정한 배포에서만 해시를 주입합니다.
+  // (미지정 배포는 서버 server.ts 의 getAcceptedNanWorkRegisterPins() 처럼 긴급 공지 PIN 집합을 그대로 인정 — 해시 주입 불필요)
+  const explicitNanWorkPin = String(process.env.NAN_WORK_REGISTER_PIN || '').trim();
+  const nanWorkPin = explicitNanWorkPin;
 
   const files = walk(SRC_DIR);
   let jsCount = 0;
@@ -279,7 +295,7 @@ async function main() {
 
     if (ext === '.html' || ext === '.htm') {
       const src = readFileSync(file, 'utf8');
-      writeFileSync(dest, transformHtml(src, pin, emergencyPin, emergencyDefaultPin, screenDefaultPin), 'utf8');
+      writeFileSync(dest, transformHtml(src, pin, emergencyPin, emergencyDefaultPin, screenDefaultPin, nanWorkPin), 'utf8');
       htmlCount += 1;
       continue;
     }
@@ -299,6 +315,9 @@ async function main() {
   console.log(`  텍스트 자산 ${fmt(beforeBytes)} → ${fmt(afterBytes)} (${Math.round((1 - afterBytes / Math.max(beforeBytes, 1)) * 100)}% 감소)`);
   console.log(`  화면 잠금 PIN: 서버 환경변수 SCREEN_LOCK_PIN 사용(미설정 시 기본값), 해시만 HTML 에 주입`);
   console.log(`  긴급 공지 PIN: 서버 환경변수 EMERGENCY_NOTICE_PIN 사용(미설정 시 화면 잠금 PIN), 해시만 HTML 에 주입`);
+  console.log(explicitNanWorkPin
+    ? `  난작업 모선 등록 PIN: 서버 환경변수 NAN_WORK_REGISTER_PIN 사용, 해시만 HTML 에 주입`
+    : `  난작업 모선 등록 PIN: NAN_WORK_REGISTER_PIN 미설정 → 긴급 공지 PIN 집합으로 인증(해시 주입 생략)`);
 }
 
 main().catch((err) => {
