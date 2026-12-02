@@ -164,6 +164,413 @@ function notificationCreatedAtMs(data) {
 
 const NOTIFICATION_VISIBLE_LIMIT = 20;
 
+// ─── 알림 항목 표시 메타 ─────────────────────────────────────────────────────
+// 아이콘·색조(tone)는 항목 상단 분류 칩에 쓰이며, 라벨은 notificationTypeLabel() 을 그대로 따릅니다.
+const NOTIFICATION_TYPE_STYLE = {
+    SCHEDULE_CHANGE: { icon: "🚢", tone: "info" },
+    OPERATIONAL_NOTICE: { icon: "📢", tone: "info" },
+    AUTO_BLIND: { icon: "🛡️", tone: "neutral" }
+};
+
+// settings/emergency_notice.level(danger · warn · info) → 공지 강도 칩
+const NOTIFICATION_LEVEL_STYLE = {
+    danger: { icon: "🚨", label: "긴급 공지", tone: "danger" },
+    warn: { icon: "⚠️", label: "주의 공지", tone: "warn" },
+    info: { icon: "📢", label: "안전·운영 공지", tone: "info" }
+};
+
+// notifications.changes[].field → 항목 라벨과 표시 방식 (서버 detectVesselScheduleChanges 와 1:1)
+const SCHEDULE_FIELD_META = {
+    ATD: { label: "출항", kind: "time" },
+    ETB: { label: "접안", kind: "time" },
+    BERTH_NO: { label: "선석", kind: "text" },
+    CANCELLED: { label: "상태", kind: "status", text: "운항 취소", tone: "danger" },
+    SUSPENDED: { label: "상태", kind: "status", text: "운항 중단", tone: "warn" }
+};
+
+// 토스트에 실리는 본문 최대 길이 — 알림 창에서 전체를 보므로 토스트는 요약만 보냅니다.
+const NOTIFICATION_TOAST_BODY_LIMIT = 80;
+
+function notificationChipMeta(data) {
+    const type = String(data?.type || "");
+    if (type === "OPERATIONAL_NOTICE") {
+        const level = NOTIFICATION_LEVEL_STYLE[String(data?.level || "")] ? String(data.level) : "danger";
+        return { ...NOTIFICATION_LEVEL_STYLE[level], level };
+    }
+    const style = NOTIFICATION_TYPE_STYLE[type];
+    return {
+        icon: style?.icon || "🔔",
+        label: style ? notificationTypeLabel(type) : "새 알림",
+        tone: style?.tone || "neutral"
+    };
+}
+
+function stripLeadingEmoji(value) {
+    return String(value || "").replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+[\s:·-]*/u, "").trim();
+}
+
+function truncateText(value, maxLength) {
+    const text = String(value || "");
+    if (text.length <= maxLength) return text;
+    return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+/** 선박명은 현장 관습대로 "OO호" 로 부릅니다. 이미 호 로 끝나면 붙이지 않습니다. */
+function vesselDisplayName(name) {
+    const value = String(name || "").trim();
+    if (!value) return "";
+    return /호$/.test(value) ? value : `${value}호`;
+}
+
+/** 제목 "OO 운항 정보 변경 안내 🚢" 에서 선박명만 떼어 냅니다. */
+function vesselNameFromTitle(title) {
+    const match = String(title || "").match(/^\s*(.+?)\s+운항 정보 변경 안내/);
+    return match ? match[1].trim() : "";
+}
+
+function formatDurationLabel(minutes) {
+    const total = Math.max(0, Math.round(Number(minutes) || 0));
+    if (total < 60) return `${total}분`;
+    const hours = Math.floor(total / 60);
+    const rest = total % 60;
+    return rest ? `${hours}시간 ${rest}분` : `${hours}시간`;
+}
+
+/** 분差 → "1시간 30분 지연" / "30분 조기" / "표기 변경". 없으면 빈 문자열. */
+function formatScheduleDiffLabel(diffMinutes) {
+    if (diffMinutes === null || diffMinutes === undefined || diffMinutes === "" || !Number.isFinite(Number(diffMinutes))) return "";
+    const minutes = Math.round(Number(diffMinutes));
+    if (minutes === 0) return "표기 변경";
+    return `${formatDurationLabel(Math.abs(minutes))} ${minutes < 0 ? "조기" : "지연"}`;
+}
+
+/** "2026-12-02 08:00" → { dateKey, date: "12/02", time: "08:00" } (시각 없으면 time 은 "") */
+function parseScheduleDateTime(value) {
+    const match = String(value || "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+    if (!match) return null;
+    return {
+        dateKey: `${match[1]}-${match[2]}-${match[3]}`,
+        date: `${match[2].padStart(2, "0")}/${match[3].padStart(2, "0")}`,
+        time: match[4] !== undefined ? `${match[4].padStart(2, "0")}:${match[5]}` : ""
+    };
+}
+
+/**
+ * 이전→이후 시각을 화면용으로 줄입니다. 같은 날이면 이후 값은 시각만 보여 "12/02 08:00 → 09:30" 처럼 읽히게 합니다.
+ * @returns {[string, string]}
+ */
+function formatScheduleValuePair(oldValue, newValue) {
+    const oldParsed = parseScheduleDateTime(oldValue);
+    const newParsed = parseScheduleDateTime(newValue);
+    if (!oldParsed || !newParsed) return [String(oldValue || ""), String(newValue || "")];
+    const sameDay = oldParsed.dateKey === newParsed.dateKey;
+    return [
+        oldParsed.time ? `${oldParsed.date} ${oldParsed.time}` : oldParsed.date,
+        newParsed.time ? `${sameDay ? "" : `${newParsed.date} `}${newParsed.time}` : newParsed.date
+    ];
+}
+
+function normalizeScheduleChange(change) {
+    if (!change || typeof change !== "object") return null;
+    const rawDiff = change.diffMinutes;
+    return {
+        field: String(change.field || "").toUpperCase(),
+        oldValue: String(change.oldValue ?? "").trim(),
+        newValue: String(change.newValue ?? "").trim(),
+        diffMinutes: rawDiff === null || rawDiff === undefined || rawDiff === "" || !Number.isFinite(Number(rawDiff))
+            ? null
+            : Number(rawDiff)
+    };
+}
+
+/** 서버 본문 형식의 지연 표기 "1.5시간 지연" / "30분 조기" → 분(조기는 음수) */
+function parseScheduleDiffText(text) {
+    const match = String(text || "").trim().match(/^([\d.]+)\s*(시간|분)\s*(지연|조기)$/);
+    if (!match) return null;
+    const amount = parseFloat(match[1]);
+    if (!Number.isFinite(amount)) return null;
+    const minutes = match[2] === "시간" ? Math.round(amount * 60) : Math.round(amount);
+    return match[3] === "조기" ? -minutes : minutes;
+}
+
+/**
+ * 구조화 changes 없이 본문만 있는 알림(구버전 문서 등)도 같은 레이아웃으로 보이게 본문을 해석합니다.
+ * 서버 형식: "[터미널] 선박호: 출항 시각 변경 (이전 → 이후, 1.5시간 지연) · 선석 변경 (A1 → A2)"
+ */
+function parseScheduleChangeBody(body) {
+    const head = String(body || "").trim().match(/^\[([^\]]+)\]\s*(.+?)호:\s*(.+)$/);
+    if (!head) return null;
+    const changes = head[3]
+        .split(/\s*·\s*/)
+        .map((segment) => segment.trim())
+        .filter(Boolean)
+        .map(parseScheduleChangeSegment)
+        .filter(Boolean);
+    if (!changes.length) return null;
+    return { terminal: head[1].trim(), vesselName: head[2].trim(), changes };
+}
+
+function parseScheduleChangeSegment(segment) {
+    let match = segment.match(/^(출항|접안) 시각 변경 \((.+?) → (.+?)(?:, (.+?))?\)$/);
+    if (match) {
+        return {
+            field: match[1] === "출항" ? "ATD" : "ETB",
+            oldValue: match[2].trim(),
+            newValue: match[3].trim(),
+            diffMinutes: parseScheduleDiffText(match[4])
+        };
+    }
+    match = segment.match(/^선석 변경 \((.+?) → (.+?)\)$/);
+    if (match) return { field: "BERTH_NO", oldValue: match[1].trim(), newValue: match[2].trim(), diffMinutes: null };
+    if (segment === "운항 취소") return { field: "CANCELLED", oldValue: "", newValue: "CANCELLED", diffMinutes: null };
+    if (segment === "운항 중단") return { field: "SUSPENDED", oldValue: "", newValue: "SUSPENDED", diffMinutes: null };
+    // 알 수 없는 조각은 그대로 한 줄로 보여 주어 정보를 잃지 않습니다.
+    return { field: "TEXT", oldValue: "", newValue: segment, diffMinutes: null };
+}
+
+/**
+ * 일정 변경 알림 문서를 화면용 설명 { vesselName, terminal, changes } 로 정리합니다.
+ * 구조화 필드(changes · vesselName · terminal) 를 우선 쓰고, 없으면 본문을 해석합니다.
+ */
+function describeScheduleChange(data) {
+    const type = String(data?.type || "");
+    if (type && type !== "SCHEDULE_CHANGE") return null;
+    let changes = Array.isArray(data?.changes) && data.changes.length ? data.changes : null;
+    let vesselName = String(data?.vesselName || "").trim();
+    let terminal = String(data?.terminal || "").trim();
+    if (!changes) {
+        const parsed = parseScheduleChangeBody(data?.body);
+        if (!parsed) return null;
+        changes = parsed.changes;
+        terminal = terminal || parsed.terminal;
+        vesselName = vesselName || parsed.vesselName;
+    }
+    if (!vesselName) vesselName = vesselNameFromTitle(data?.title);
+    return {
+        vesselName: vesselDisplayName(vesselName),
+        terminal,
+        changes: changes.map(normalizeScheduleChange).filter(Boolean)
+    };
+}
+
+/** app.js notifyAdminAutoBlind 본문 형식: "[게시판] 작성자(이름)의 게시물이 자동 숨김 처리되었습니다. 사유: 이유 (발췌)" */
+function parseAutoBlindBody(body) {
+    const match = String(body || "").trim()
+        .match(/^\[([^\]]*)\]\s*작성자\(([^)]*)\)의 게시물이 자동 숨김 처리되었습니다\.\s*사유:\s*(.*?)\s*\((.*)\)\s*$/);
+    if (!match) return null;
+    return { category: match[1].trim(), author: match[2].trim(), reason: match[3].trim(), snippet: match[4].trim() };
+}
+
+function renderNotificationMetaRow(meta, timeLabel) {
+    const icon = meta.icon ? `<span aria-hidden="true">${meta.icon}</span>` : "";
+    return `
+        <div class="noti-item-meta">
+            <span class="noti-item-type noti-item-type--${meta.tone}">${icon}${escapeNotificationHtml(meta.label)}</span>
+            <time>${escapeNotificationHtml(timeLabel)}</time>
+        </div>`;
+}
+
+function renderScheduleDiffChip(diffMinutes) {
+    const label = formatScheduleDiffLabel(diffMinutes);
+    if (!label) return "";
+    const minutes = Math.round(Number(diffMinutes));
+    const tone = minutes === 0 ? "neutral" : (minutes < 0 ? "early" : "delay");
+    return `<span class="noti-chip noti-chip--${tone}">${label}</span>`;
+}
+
+function renderScheduleChangeRow(change) {
+    const fieldMeta = SCHEDULE_FIELD_META[change.field] || { label: "변경", kind: "raw" };
+    if (fieldMeta.kind === "status") {
+        return `
+            <li class="noti-change">
+                <span class="noti-change-label">${fieldMeta.label}</span>
+                <span class="noti-chip noti-chip--${fieldMeta.tone}">${fieldMeta.text}</span>
+            </li>`;
+    }
+    if (fieldMeta.kind === "raw") {
+        const text = change.newValue || change.oldValue;
+        if (!text) return "";
+        return `
+            <li class="noti-change">
+                <span class="noti-change-label">${fieldMeta.label}</span>
+                <span class="noti-change-values"><span class="noti-value-new">${escapeNotificationHtml(text)}</span></span>
+            </li>`;
+    }
+    const [oldDisplay, newDisplay] = fieldMeta.kind === "time"
+        ? formatScheduleValuePair(change.oldValue, change.newValue)
+        : [change.oldValue, change.newValue];
+    const oldHtml = oldDisplay
+        ? `<span class="noti-value-old">${escapeNotificationHtml(oldDisplay)}</span><span class="noti-arrow" aria-hidden="true">→</span>`
+        : "";
+    return `
+        <li class="noti-change">
+            <span class="noti-change-label">${fieldMeta.label}</span>
+            <span class="noti-change-values">${oldHtml}<span class="noti-value-new">${escapeNotificationHtml(newDisplay || "—")}</span></span>
+            ${renderScheduleDiffChip(change.diffMinutes)}
+        </li>`;
+}
+
+/** 선박 일정 변경: 선박명을 헤드라인으로, 바뀐 항목을 "출항 12/02 08:00 → 09:30 · 1시간 30분 지연" 행으로 */
+function renderScheduleChangeItem(data, metaRow, isUnread) {
+    const described = describeScheduleChange(data);
+    if (!described || !described.changes.length) return null;
+    const rows = described.changes.map(renderScheduleChangeRow).filter(Boolean).join("");
+    const terminalChip = described.terminal
+        ? `<span class="noti-chip noti-chip--terminal">${escapeNotificationHtml(described.terminal)}</span>`
+        : "";
+    return `
+        <article class="noti-item noti-item--schedule${isUnread ? " is-unread" : ""}">
+            <span class="noti-item-dot" aria-hidden="true"></span>
+            <div class="noti-item-content">
+                ${metaRow}
+                <h3 class="noti-item-headline"><span class="noti-vessel-name">${escapeNotificationHtml(described.vesselName || "선박")}</span>${terminalChip}</h3>
+                <ul class="noti-change-list">${rows}</ul>
+            </div>
+        </article>`;
+}
+
+/** 길고 넘치는 본문(공지 등)은 접어 두고 "더 보기" 로 펼칩니다. 버튼은 넘칠 때만 CSS 로 보입니다. */
+function renderNotificationBody(body, extraClass = "") {
+    return `
+                <p class="noti-item-body${extraClass ? ` ${extraClass}` : ""}">${escapeNotificationHtml(body)}</p>
+                <button type="button" class="noti-item-more" onclick="toggleNotificationItem(this)" aria-expanded="false">더 보기</button>`;
+}
+
+function renderNoticeItem(data, metaRow, isUnread) {
+    const level = NOTIFICATION_LEVEL_STYLE[String(data?.level || "")] ? String(data.level) : "danger";
+    const title = escapeNotificationHtml(String(data?.title || "").trim() || "안전·운영 공지");
+    const body = String(data?.body || "").trim();
+    return `
+        <article class="noti-item noti-item--notice is-${level}${isUnread ? " is-unread" : ""}">
+            <span class="noti-item-dot" aria-hidden="true"></span>
+            <div class="noti-item-content">
+                ${metaRow}
+                <h3 class="noti-item-headline">${title}</h3>
+                ${body ? renderNotificationBody(body) : ""}
+            </div>
+        </article>`;
+}
+
+function renderAutoBlindItem(data, metaRow, isUnread) {
+    const parsed = parseAutoBlindBody(data?.body);
+    const facts = [
+        ["게시판", String(data?.category || parsed?.category || "").trim()],
+        ["작성자", String(parsed?.author || "").trim()],
+        ["사유", String(data?.reason || parsed?.reason || "").trim()],
+        ["내용", String(parsed?.snippet || "").trim()]
+    ].filter(([, value]) => Boolean(value));
+    const title = escapeNotificationHtml(stripLeadingEmoji(String(data?.title || "").trim()) || "커뮤니티 자동 숨김");
+    let details = "";
+    if (facts.length) {
+        details = `<dl class="noti-facts">${facts.map(([key, value]) => `<dt>${escapeNotificationHtml(key)}</dt><dd${key === "내용" ? ' class="is-muted"' : ""}>${escapeNotificationHtml(value)}</dd>`).join("")}</dl>`;
+    } else if (String(data?.body || "").trim()) {
+        details = renderNotificationBody(String(data.body).trim(), "noti-item-body--clamp-3");
+    }
+    return `
+        <article class="noti-item noti-item--auto-blind${isUnread ? " is-unread" : ""}">
+            <span class="noti-item-dot" aria-hidden="true"></span>
+            <div class="noti-item-content">
+                ${metaRow}
+                <h3 class="noti-item-headline">${title}</h3>
+                ${details}
+            </div>
+        </article>`;
+}
+
+function renderGenericItem(data, metaRow, isUnread) {
+    const title = escapeNotificationHtml(String(data?.title || "").trim() || "알림");
+    const body = String(data?.body || "").trim();
+    return `
+        <article class="noti-item${isUnread ? " is-unread" : ""}">
+            <span class="noti-item-dot" aria-hidden="true"></span>
+            <div class="noti-item-content">
+                ${metaRow}
+                <h3 class="noti-item-headline">${title}</h3>
+                ${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : ""}
+            </div>
+        </article>`;
+}
+
+/** 유형별로 핵심만 정리한 항목 HTML. 알 수 없는 유형은 제목+본문 기본 레이아웃으로 돌아갑니다. */
+function renderNotificationItem(data, isUnread) {
+    const meta = notificationChipMeta(data);
+    const metaRow = renderNotificationMetaRow(meta, notificationTimeLabel(data.createdAt || data.createdAtMs));
+    const type = String(data.type || "");
+    if (type === "SCHEDULE_CHANGE") {
+        const item = renderScheduleChangeItem(data, metaRow, isUnread);
+        if (item) return item;
+    }
+    if (type === "OPERATIONAL_NOTICE") return renderNoticeItem(data, metaRow, isUnread);
+    if (type === "AUTO_BLIND") return renderAutoBlindItem(data, metaRow, isUnread);
+    return renderGenericItem(data, metaRow, isUnread);
+}
+
+/** 접힌 본문이 실제로 넘치는 항목에만 is-overflowing 을 달아 "더 보기" 버튼을 보이게 합니다. */
+function markOverflowingNotificationBodies(list) {
+    if (!list || typeof list.querySelectorAll !== "function") return;
+    let bodies;
+    try {
+        bodies = list.querySelectorAll(".noti-item-body");
+    } catch (_) {
+        return;
+    }
+    if (!bodies || typeof bodies.forEach !== "function") return;
+    bodies.forEach((body) => {
+        if (typeof body.closest !== "function") return;
+        const item = body.closest(".noti-item");
+        if (item && body.scrollHeight > body.clientHeight + 1) item.classList.add("is-overflowing");
+    });
+}
+
+function toggleNotificationItem(button) {
+    const item = button && typeof button.closest === "function" ? button.closest(".noti-item") : null;
+    if (!item) return;
+    const expanded = item.classList.toggle("is-expanded");
+    button.setAttribute("aria-expanded", expanded ? "true" : "false");
+    button.textContent = expanded ? "접기" : "더 보기";
+}
+
+/** 토스트용 한 줄 요약 — 알림 창에서 전체를 보므로 여기서는 핵심만 전달합니다. */
+function scheduleChangeSummary(described) {
+    const first = described.changes[0];
+    const fieldMeta = SCHEDULE_FIELD_META[first.field] || { label: "변경", kind: "raw" };
+    const vessel = described.vesselName || "선박";
+    let head;
+    if (fieldMeta.kind === "status") {
+        head = `${vessel} ${fieldMeta.text}`;
+    } else {
+        const newDisplay = fieldMeta.kind === "time"
+            ? formatScheduleValuePair(first.oldValue, first.newValue)[1]
+            : (first.newValue || first.oldValue);
+        const diff = formatScheduleDiffLabel(first.diffMinutes);
+        head = `${vessel} ${fieldMeta.label}${newDisplay ? ` ${newDisplay}` : ""}${diff ? ` (${diff})` : ""}`;
+    }
+    return described.changes.length > 1 ? `${head} 외 ${described.changes.length - 1}건 변경` : head;
+}
+
+function notificationToastText(data) {
+    const type = String(data?.type || "");
+    if (type === "SCHEDULE_CHANGE") {
+        const described = describeScheduleChange(data);
+        if (described && described.changes.length) return `🚢 ${scheduleChangeSummary(described)}`;
+    }
+    const title = stripLeadingEmoji(String(data?.title || "").trim()) || "새 알림";
+    if (type === "OPERATIONAL_NOTICE") {
+        // 토스트는 한 줄이므로 본문의 줄바꿈·연속 공백을 하나로 접습니다.
+        const body = truncateText(String(data?.body || "").replace(/\s+/g, " ").trim(), NOTIFICATION_TOAST_BODY_LIMIT);
+        return `🚨 ${title}${body ? ` · ${body}` : ""}`;
+    }
+    if (type === "AUTO_BLIND") {
+        const parsed = parseAutoBlindBody(data?.body);
+        const facts = [String(data?.category || parsed?.category || "").trim(), String(data?.reason || parsed?.reason || "").trim()]
+            .filter(Boolean)
+            .join(" · ");
+        return `🛡️ ${title}${facts ? ` · ${facts}` : ""}`;
+    }
+    const body = truncateText(String(data?.body || "").replace(/\s+/g, " ").trim(), NOTIFICATION_TOAST_BODY_LIMIT);
+    return `🔔 ${title}${body ? ` · ${body}` : ""}`;
+}
+
 function allNotificationDocs(snapshot) {
     const docs = [];
     snapshot?.forEach?.((doc) => docs.push(doc));
@@ -192,24 +599,15 @@ function renderNotificationRows(snapshot) {
             const data = doc.data() || {};
             const isUnread = !data.read;
             if (isUnread) unreadCount += 1;
-            const safeTitle = escapeNotificationHtml(data.title || '알림');
-            const safeBody = escapeNotificationHtml(data.body || '내용이 없습니다.');
-            const safeType = escapeNotificationHtml(notificationTypeLabel(data.type));
-            const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
-            html += `
-                <article class="noti-item${isUnread ? ' is-unread' : ''}">
-                    <span class="noti-item-dot" aria-hidden="true"></span>
-                    <div class="noti-item-content">
-                        <div class="noti-item-meta"><span class="noti-item-type">${safeType}</span><time>${timeLabel}</time></div>
-                        <h3>${safeTitle}</h3>
-                        <p>${safeBody}</p>
-                    </div>
-                </article>`;
+            html += renderNotificationItem(data, isUnread);
         });
     }
 
     const list = document.getElementById('notiList');
-    if (list) list.innerHTML = html;
+    if (list) {
+        list.innerHTML = html;
+        markOverflowingNotificationBodies(list);
+    }
     updateNotificationBadge(docs.length, unreadCount, hasMore);
     const summary = document.getElementById('notiPanelUnread');
     if (summary) {
@@ -222,13 +620,11 @@ function renderNotificationRows(snapshot) {
 }
 
 function showIncomingNotification(data) {
-    const title = String(data?.title || '새 알림');
-    const body = String(data?.body || '알림 센터에서 내용을 확인해 주세요.');
     // 자동으로 패널을 띄우거나 토스트를 보여주는 것만으로는 사용자가 알림을 확인한 것이 아닙니다.
     // 사용자가 직접 열었거나 이미 패널을 보고 있을 때에만 미확인 알림을 읽음 처리합니다.
     const panelWasAlreadyOpen = notificationPanelIsOpen();
     openNotificationPanel({ markRead: panelWasAlreadyOpen });
-    if (typeof showToast === 'function') showToast(`🔔 ${title}${body ? ` · ${body}` : ''}`);
+    if (typeof showToast === 'function') showToast(notificationToastText(data));
 }
 
 function reportNotificationFailure(scope, error, message) {
@@ -487,6 +883,7 @@ if (typeof window !== 'undefined') {
     window.initMessagingPush = initMessagingPush;
     window.markAllNotisAsRead = markAllNotisAsRead;
     window.stopNotifications = stopNotifications;
+    window.toggleNotificationItem = toggleNotificationItem;
     window.addEventListener?.('keydown', (event) => {
         if (event.key === 'Escape' && notificationPanelIsOpen()) closeNotificationPanel();
     });
