@@ -345,6 +345,8 @@
     .noti-table--generic th:nth-child(1) { width: 30%; }
     .noti-table--generic th:nth-child(2) { width: 56%; }
     .noti-table--generic th:nth-child(3) { width: 14%; }
+    /* 열 구성은 두 벌을 HTML 에 모두 싣고 화면 폭으로 하나만 보입니다 — 넓은 화면(≥720px): 받은 시각 · 변경 전/후 · 지연 칩이 각자 열(noti-desktop-only), 좁은 화면: 시각 캡션 · 전→후 묶은 열(noti-compact-only, 아래 @media 참고) */
+    .noti-compact-only { display: none; }
     /* 칸 역할별 서식: 강조(선박·제목·게시판) / 보조(변경 항목) / 흐림(이전 값) / 핵심(변경 후 · 사유) / 시각 */
     .noti-cell-strong { color: var(--text-main); font-size: var(--fs-8); font-weight: var(--fw-black); }
     .noti-cell-sub { color: var(--text-sub); font-weight: var(--fw-extrabold); white-space: nowrap; }
@@ -400,6 +402,38 @@
     /* 태블릿 이상에서는 표(6열)가 가로 스크롤 없이 들어가도록 알림 창을 넓힙니다 */
     @media (min-width: 720px) {
         .noti-panel { width: min(880px, calc(100vw - 48px)); max-height: min(680px, calc(100dvh - 88px)); }
+    }
+    /* 📱 좁은 화면(패널 폭 ≤ 400px): 표가 화면 폭에 꼭 맞도록 열을 접어 넣어 가로 스크롤을 없앱니다.
+       - 받은 시각 열 숨김 → 첫 열(선박 · 제목 · 게시판) 아래 작은 캡션(.noti-time-caption)으로
+       - 변경 전/후 두 열 → "12/02 08:00 / → 09:30" 처럼 세로로 쌓은 한 열(.noti-cell-pair)
+       - 지연/조기 칩 → 자기 열 대신 변경 항목 아래(.noti-sub-diff) · 자동 숨김 표의 작성자 → 게시판 아래(.noti-sub-caption)
+       - 표 min-width 제거 · table-layout: fixed 로 폭을 100% 에 고정하고, 칩·시각도 줄바꿈 허용 */
+    @media (max-width: 719px) {
+        .noti-table-wrap { overflow-x: visible; }
+        .noti-table--schedule, .noti-table--notice, .noti-table--auto-blind, .noti-table--generic { min-width: 0; table-layout: fixed; }
+        .noti-table th, .noti-table td { padding: var(--sp-8) var(--sp-6); }
+        .noti-table th:first-child, .noti-table td:first-child { position: static; }
+        .noti-table .noti-desktop-only { display: none; }
+        th.noti-compact-only, td.noti-compact-only { display: table-cell; }
+        .noti-time-caption { display: block; margin-top: var(--sp-2); color: var(--text-muted); font-size: var(--fs-4); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+        .noti-sub-caption { display: block; margin-top: var(--sp-2); color: var(--text-sub); font-size: var(--fs-5); font-weight: var(--fw-semibold); }
+        .noti-sub-diff { display: block; margin-top: var(--sp-3); }
+        .noti-table .noti-chip, .noti-cell-level .noti-item-type { white-space: normal; }
+        .noti-cell-pair .noti-cell-muted, .noti-cell-pair .noti-cell-key { display: block; white-space: normal; }
+        .noti-cell-pair .noti-cell-key { margin-top: var(--sp-2); font-size: var(--fs-7); }
+        /* 표별 열 폭(접힌 뒤 기준 — nth-child 는 숨긴 th 도 세므로 원래 열 번호 그대로) */
+        .noti-table--schedule th:nth-child(1) { width: 36%; }
+        .noti-table--schedule th:nth-child(2) { width: 22%; }
+        .noti-table--schedule th:nth-child(5) { width: 42%; }
+        .noti-table--notice th:nth-child(1) { width: 22%; }
+        .noti-table--notice th:nth-child(2) { width: 42%; }
+        .noti-table--notice th:nth-child(3) { width: 36%; }
+        .noti-table--auto-blind th:nth-child(1) { width: 36%; }
+        .noti-table--auto-blind th:nth-child(3) { width: 22%; }
+        .noti-table--auto-blind th:nth-child(4) { width: 42%; }
+        .noti-table--generic th:nth-child(1) { width: 36%; }
+        .noti-table--generic th:nth-child(2) { width: 64%; }
+        body.dark-mode .noti-time-caption { color: var(--n-400); }
     }
     @keyframes notificationBadgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 

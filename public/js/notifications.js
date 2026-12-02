@@ -351,6 +351,11 @@ function renderUnreadDot(isUnread) {
     return isUnread ? '<span class="noti-unread-dot" title="새 알림" aria-label="새 알림"></span>' : "";
 }
 
+/** 좁은 화면(compact)에서만 보이는 받은 시각 캡션 — '받은 시각' 열 대신 첫 열 아래에 붙입니다. */
+function renderTimeCaption(isUnread, timeLabel) {
+    return `<span class="noti-compact-only noti-time-caption">${renderUnreadDot(isUnread)}${timeLabel}</span>`;
+}
+
 const NOTIFICATION_EMPTY_CELL = '<span class="noti-cell-empty">—</span>';
 
 function renderScheduleDiffChip(diffMinutes) {
@@ -368,52 +373,59 @@ function formatScheduleCell(value) {
     return parsed.time ? `${parsed.date} ${parsed.time}` : parsed.date;
 }
 
-/** 변경 한 건 → 표의 네 칸(변경 · 변경 전 · 변경 후 · 지연/조기) */
+/**
+ * 변경 한 건 → 표의 칸들. 데스크톱은 변경 전/후·지연 칩이 각각 칸(old · next · diff), 좁은 화면은 두 값을 세로로 쌓은 한 칸(pair)과 변경 항목 아래 칩(diffChip).
+ */
 function scheduleChangeCells(change) {
     const fieldMeta = SCHEDULE_FIELD_META[change.field] || { label: "변경", kind: "raw" };
+    const field = escapeNotificationHtml(fieldMeta.label);
     if (fieldMeta.kind === "status") {
-        return {
-            field: escapeNotificationHtml(fieldMeta.label),
-            old: NOTIFICATION_EMPTY_CELL,
-            next: `<span class="noti-chip noti-chip--${fieldMeta.tone}">${fieldMeta.text}</span>`,
-            diff: NOTIFICATION_EMPTY_CELL
-        };
+        const chip = `<span class="noti-chip noti-chip--${fieldMeta.tone}">${fieldMeta.text}</span>`;
+        return { field, old: NOTIFICATION_EMPTY_CELL, next: chip, pair: chip, diff: NOTIFICATION_EMPTY_CELL, diffChip: "" };
     }
     if (fieldMeta.kind === "raw") {
-        return {
-            field: escapeNotificationHtml(fieldMeta.label),
-            old: NOTIFICATION_EMPTY_CELL,
-            next: escapeNotificationHtml(change.newValue || change.oldValue) || NOTIFICATION_EMPTY_CELL,
-            diff: NOTIFICATION_EMPTY_CELL
-        };
+        const text = escapeNotificationHtml(change.newValue || change.oldValue) || NOTIFICATION_EMPTY_CELL;
+        return { field, old: NOTIFICATION_EMPTY_CELL, next: text, pair: text, diff: NOTIFICATION_EMPTY_CELL, diffChip: "" };
     }
     const isTime = fieldMeta.kind === "time";
     const format = (value) => (value ? escapeNotificationHtml(isTime ? formatScheduleCell(value) : value) : NOTIFICATION_EMPTY_CELL);
+    // 좁은 화면용: 같은 날이면 "12/02 08:00 / → 09:30" 처럼 이후 값에서 날짜를 생략해 폭을 줄입니다.
+    const [pairOld, pairNew] = isTime ? formatScheduleValuePair(change.oldValue, change.newValue) : [change.oldValue, change.newValue];
+    const pair = [
+        pairOld ? `<span class="noti-cell-muted">${escapeNotificationHtml(pairOld)}</span>` : "",
+        pairNew ? `<span class="noti-cell-key">→ ${escapeNotificationHtml(pairNew)}</span>` : ""
+    ].filter(Boolean).join("") || NOTIFICATION_EMPTY_CELL;
+    const diffChip = renderScheduleDiffChip(change.diffMinutes);
     return {
-        field: escapeNotificationHtml(fieldMeta.label),
+        field,
         old: format(change.oldValue),
         next: change.newValue ? format(change.newValue) : NOTIFICATION_EMPTY_CELL,
-        diff: renderScheduleDiffChip(change.diffMinutes) || NOTIFICATION_EMPTY_CELL
+        pair,
+        diff: diffChip || NOTIFICATION_EMPTY_CELL,
+        diffChip
     };
 }
 
 /**
  * 선박 일정 변경 표 — 알림 한 건 = tbody 하나(행 묶음), 변경 항목마다 한 행.
  * 첫 행에만 선박명·터미널·받은 시각을 싣고 이어지는 행은 비워 같은 선박의 추가 변경임을 보여 줍니다.
+ * 열 구성은 CSS 가 화면 폭에 맞춰 고릅니다 — 넓은 화면: 변경 전/후 각각 한 열, 좁은 화면: 두 값을 세로로 쌓은 한 열(noti-compact-only).
  */
 function renderScheduleRowGroup(data, isUnread) {
     const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
-    const timeCell = `<td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>`;
+    const timeCell = `<td class="noti-cell-time noti-desktop-only">${renderUnreadDot(isUnread)}${timeLabel}</td>`;
     const described = describeScheduleChange(data);
     if (!described || !described.changes.length) {
-        // 구조화 필드·본문 어느 쪽으로도 해석하지 못한 알림은 제목+본문을 한 행에 그대로 싣습니다.
+        // 구조화 필드·본문 어느 쪽으로도 해석하지 못한 알림은 제목+본문을 한 행에 그대로 싣습니다(열 수가 화면 모드마다 달라 두 벌을 둡니다: 넓은 화면 6열, 좁은 화면 3열).
         const title = escapeNotificationHtml(String(data?.title || "").trim() || "알림");
         const body = String(data?.body || "").trim();
+        const content = `${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : ""}`;
         return `
             <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
                 <tr>
-                    <td class="noti-cell-fallback" colspan="5"><strong>${title}</strong>${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : ""}</td>
+                    <td class="noti-cell-fallback noti-desktop-only" colspan="5"><strong>${title}</strong>${content}</td>
                     ${timeCell}
+                    <td class="noti-cell-fallback noti-compact-only" colspan="3"><strong>${title}</strong>${renderTimeCaption(isUnread, timeLabel)}${content}</td>
                 </tr>
             </tbody>`;
     }
@@ -423,14 +435,18 @@ function renderScheduleRowGroup(data, isUnread) {
         : "";
     const rows = described.changes.map((change, index) => {
         const cells = scheduleChangeCells(change);
+        const vesselCell = index ? "" : `<div class="noti-vessel"><span class="noti-vessel-name">${vessel}</span>${terminal}</div>${renderTimeCaption(isUnread, timeLabel)}`;
+        // 좁은 화면에서는 지연/조기 칩이 자기 열 대신 변경 항목 아래에 붙습니다.
+        const diffUnderField = cells.diffChip ? `<span class="noti-compact-only noti-sub-diff">${cells.diffChip}</span>` : "";
         return `
                 <tr${index ? ' class="is-continuation"' : ""}>
-                    <td class="noti-cell-strong noti-cell-vessel">${index ? "" : `<div class="noti-vessel"><span class="noti-vessel-name">${vessel}</span>${terminal}</div>`}</td>
-                    <td class="noti-cell-sub">${cells.field}</td>
-                    <td class="noti-cell-muted">${cells.old}</td>
-                    <td class="noti-cell-key">${cells.next}</td>
-                    <td class="noti-cell-diff">${cells.diff}</td>
-                    ${index ? '<td class="noti-cell-time"></td>' : timeCell}
+                    <td class="noti-cell-strong noti-cell-vessel">${vesselCell}</td>
+                    <td class="noti-cell-sub">${cells.field}${diffUnderField}</td>
+                    <td class="noti-cell-muted noti-desktop-only">${cells.old}</td>
+                    <td class="noti-cell-key noti-desktop-only">${cells.next}</td>
+                    <td class="noti-cell-pair noti-compact-only">${cells.pair}</td>
+                    <td class="noti-cell-diff noti-desktop-only">${cells.diff}</td>
+                    ${index ? '<td class="noti-cell-time noti-desktop-only"></td>' : timeCell}
                 </tr>`;
     }).join("");
     return `<tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">${rows}</tbody>`;
@@ -453,9 +469,9 @@ function renderNoticeRowGroup(data, isUnread) {
             <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
                 <tr>
                     <td class="noti-cell-level"><span class="noti-item-type noti-item-type--${levelMeta.tone}"><span aria-hidden="true">${levelMeta.icon}</span>${levelMeta.short}</span></td>
-                    <td class="noti-cell-strong">${title}</td>
+                    <td class="noti-cell-strong">${title}${renderTimeCaption(isUnread, timeLabel)}</td>
                     <td class="noti-cell-body">${body ? renderNotificationBody(body) : NOTIFICATION_EMPTY_CELL}</td>
-                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                    <td class="noti-cell-time noti-desktop-only">${renderUnreadDot(isUnread)}${timeLabel}</td>
                 </tr>
             </tbody>`;
 }
@@ -464,7 +480,13 @@ function renderAutoBlindRowGroup(data, isUnread) {
     const parsed = parseAutoBlindBody(data?.body);
     const timeLabel = escapeNotificationHtml(notificationTimeLabel(data.createdAt || data.createdAtMs));
     const cell = (value, className = "") => `<td${className ? ` class="${className}"` : ""}>${value ? escapeNotificationHtml(value) : NOTIFICATION_EMPTY_CELL}</td>`;
+    const category = String(data?.category || parsed?.category || "").trim();
+    const author = String(parsed?.author || "").trim();
     const snippet = String(parsed?.snippet || "").trim();
+    // 좁은 화면에서는 작성자·받은 시각이 게시판 칸 아래 작은 캡션으로 내려옵니다(작성자 열은 noti-desktop-only).
+    const firstCell = `${category ? escapeNotificationHtml(category) : NOTIFICATION_EMPTY_CELL}`
+        + (author ? `<span class="noti-compact-only noti-sub-caption">${escapeNotificationHtml(author)}</span>` : "")
+        + renderTimeCaption(isUnread, timeLabel);
     // 본문을 해석하지 못한 알림은 제목+본문을 '내용' 칸에 그대로 싣습니다.
     const contentCell = parsed
         ? cell(snippet, "noti-cell-body")
@@ -472,11 +494,11 @@ function renderAutoBlindRowGroup(data, isUnread) {
     return `
             <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
                 <tr>
-                    ${cell(String(data?.category || parsed?.category || "").trim(), "noti-cell-strong")}
-                    ${cell(String(parsed?.author || "").trim(), "")}
+                    <td class="noti-cell-strong">${firstCell}</td>
+                    <td class="noti-desktop-only">${author ? escapeNotificationHtml(author) : NOTIFICATION_EMPTY_CELL}</td>
                     ${cell(String(data?.reason || parsed?.reason || "").trim(), "noti-cell-key")}
                     ${contentCell}
-                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                    <td class="noti-cell-time noti-desktop-only">${renderUnreadDot(isUnread)}${timeLabel}</td>
                 </tr>
             </tbody>`;
 }
@@ -488,9 +510,9 @@ function renderGenericRowGroup(data, isUnread) {
     return `
             <tbody class="noti-rowgroup${isUnread ? " is-unread" : ""}">
                 <tr>
-                    <td class="noti-cell-strong">${title}</td>
+                    <td class="noti-cell-strong">${title}${renderTimeCaption(isUnread, timeLabel)}</td>
                     <td class="noti-cell-body">${body ? renderNotificationBody(body, "noti-item-body--clamp-3") : NOTIFICATION_EMPTY_CELL}</td>
-                    <td class="noti-cell-time">${renderUnreadDot(isUnread)}${timeLabel}</td>
+                    <td class="noti-cell-time noti-desktop-only">${renderUnreadDot(isUnread)}${timeLabel}</td>
                 </tr>
             </tbody>`;
 }
@@ -517,13 +539,13 @@ function renderNotificationGroup(type, entries) {
     const rowGroups = (renderer) => entries.map((entry) => renderer(entry.data, entry.isUnread)).join("");
     let table = "";
     if (type === "SCHEDULE_CHANGE") {
-        table = `<table class="noti-table noti-table--schedule"><thead><tr><th scope="col">선박</th><th scope="col">변경</th><th scope="col">변경 전</th><th scope="col">변경 후</th><th scope="col">지연/조기</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderScheduleRowGroup)}</table>`;
+        table = `<table class="noti-table noti-table--schedule"><thead><tr><th scope="col">선박</th><th scope="col">변경</th><th scope="col" class="noti-desktop-only">변경 전</th><th scope="col" class="noti-desktop-only">변경 후</th><th scope="col" class="noti-compact-only">변경 전 → 후</th><th scope="col" class="noti-desktop-only">지연/조기</th><th scope="col" class="noti-desktop-only">받은 시각</th></tr></thead>${rowGroups(renderScheduleRowGroup)}</table>`;
     } else if (type === "OPERATIONAL_NOTICE") {
-        table = `<table class="noti-table noti-table--notice"><thead><tr><th scope="col">구분</th><th scope="col">제목</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderNoticeRowGroup)}</table>`;
+        table = `<table class="noti-table noti-table--notice"><thead><tr><th scope="col">구분</th><th scope="col">제목</th><th scope="col">내용</th><th scope="col" class="noti-desktop-only">받은 시각</th></tr></thead>${rowGroups(renderNoticeRowGroup)}</table>`;
     } else if (type === "AUTO_BLIND") {
-        table = `<table class="noti-table noti-table--auto-blind"><thead><tr><th scope="col">게시판</th><th scope="col">작성자</th><th scope="col">사유</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderAutoBlindRowGroup)}</table>`;
+        table = `<table class="noti-table noti-table--auto-blind"><thead><tr><th scope="col">게시판</th><th scope="col" class="noti-desktop-only">작성자</th><th scope="col">사유</th><th scope="col">내용</th><th scope="col" class="noti-desktop-only">받은 시각</th></tr></thead>${rowGroups(renderAutoBlindRowGroup)}</table>`;
     } else {
-        table = `<table class="noti-table noti-table--generic"><thead><tr><th scope="col">제목</th><th scope="col">내용</th><th scope="col">받은 시각</th></tr></thead>${rowGroups(renderGenericRowGroup)}</table>`;
+        table = `<table class="noti-table noti-table--generic"><thead><tr><th scope="col">제목</th><th scope="col">내용</th><th scope="col" class="noti-desktop-only">받은 시각</th></tr></thead>${rowGroups(renderGenericRowGroup)}</table>`;
     }
     return `
         <section class="noti-group" data-type="${escapeNotificationHtml(type)}">
