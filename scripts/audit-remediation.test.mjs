@@ -508,7 +508,8 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-01: 접힌 알림 문구 확대·반짝임과 선박 우→좌 이동으로 2027.114.
   // 2026-12-01: 난작업 입항 알림 문구를 난작업 모선 입항으로 명확화해 2027.115.
   // 2026-12-02: 알림 센터를 유형별 구분 표(notifications.js · app.css)로 재구성해 2027.116.
-  assert.equal(APP_ASSET_VERSION, '2027.116');
+  // 2026-12-02: 알림 센터 표를 좁은 화면(<720px)에서 열을 접어 가로 스크롤 없이 보이게 해 2027.117.
+  assert.equal(APP_ASSET_VERSION, '2027.117');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });
