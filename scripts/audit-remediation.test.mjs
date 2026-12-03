@@ -510,7 +510,8 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-02: 알림 센터를 유형별 구분 표(notifications.js · app.css)로 재구성해 2027.116.
   // 2026-12-02: 알림 센터 표를 좁은 화면(<720px)에서 열을 접어 가로 스크롤 없이 보이게 해 2027.117.
   // 2026-12-02: 난작업 모선 등록·해제를 비밀번호 인증(NAN_WORK_REGISTER_PIN · /api/nan-work-unlock · /api/nan-work-ship · ships 규칙)으로 잠가 2027.118.
-  assert.equal(APP_ASSET_VERSION, '2027.118');
+  // 2026-12-03: 출항시간이 지난 선박 일정 변경 알림을 알림 센터에서 숨기고 서버에서 삭제(notifications.js · server.ts)해 2027.119.
+  assert.equal(APP_ASSET_VERSION, '2027.119');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });

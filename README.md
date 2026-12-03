@@ -228,11 +228,16 @@ Vercel 에서 동작하는 서버 API(로컬 `npm run dev` 와 동일한 코드�
 
 | 작업 | 엔드포인트 | 트리거 | 주기 |
 | --- | --- | --- | --- |
-| 선박 스케줄 변경 감지 + FCM 푸시 | `/api/cron/schedule-watch` | GitHub Actions `cron-schedule-watch.yml` | 매시간 5분 (UTC) |
-| DB 자가 정리(30일 캐시·14일 읽은 알림 TTL) | `/api/cron/daily-cleanup` | Vercel Cron (`vercel.json` crons) | 매일 03:00 (UTC) |
+| 선박 스케줄 변경 감지 + FCM 푸시 + 출항시간이 지난 일정 변경 알림 삭제 | `/api/cron/schedule-watch` | GitHub Actions `cron-schedule-watch.yml` | 매시간 5분 (UTC) |
+| DB 자가 정리(30일 캐시·14일 읽은 알림 TTL·출항 경과 알림) | `/api/cron/daily-cleanup` | Vercel Cron (`vercel.json` crons) | 매일 03:00 (UTC) |
 | 주간 Firestore 핵심 컬렉션 백업 (`work_logs`, `ships`, `posts`) | `/api/cron/weekly-backup` | Vercel Cron (`vercel.json` crons) | 매주 일요일 00:00 (UTC) · GCS 업로드 성공 시만 성공 |
 | **일일 기능 점검 + 보고서 메일** | **`/api/cron/daily-inspection`** | **Cloudflare Cron Triggers (`wrangler.jsonc` triggers.crons) 단독** | **매일 19:00 (UTC) = 04:00 (KST)** |
 | **주간 자가 점검 · 자가 복구** | **`/api/cron/weekly-self-check`** | **Vercel Cron + GitHub Actions `weekly-self-check.yml` + node-cron** | **매주 월요일 05:00 (KST)** |
+
+> **출항시간 경과 알림 삭제** — 선박 일정 변경 알림(출항·접안·선석·취소)은 해당 선박의 출항시간이 지나면
+> 알림 센터에서 사라집니다. 화면은 출항시간이 지난 순간 바로 숨기고(`public/js/notifications.js`),
+> 서버는 매시간 스케줄 감시와 매일 DB 정리에서 Firestore 문서를 실제로 삭제합니다(`server.ts`).
+> 안전·운영 공지·운영 알림처럼 출항과 무관한 알림은 그대로 유지됩니다.
 
 > **왜 스케줄 감시만 GitHub Actions 인가** — 운영 Vercel 프로젝트는 **Hobby(무료) 플랜**이라
 > `vercel.json` crons 에 1일 1회 초과 빈도(`0 * * * *` 등)를 등록하면 **배포가 실패**합니다

@@ -971,3 +971,244 @@ test('셔틀 시간표 1·2·3항업 9개 터미널 전체 지원: 블록 버튼
   }
 });
 
+test('출항 경과 알림 정리: 출항 시각은 한국 표준시로 해석하고 선박별 최신 출항 시각을 따른다', async () => {
+  const names = [
+    'normalizeDateTimeStr', 'parseScheduleTimeMs', 'parseDepartureTimeMs',
+    'extractNotificationDepartureAt', 'vesselDepartureNameKey',
+    'buildVesselDepartureIndex', 'resolveNotificationDepartureMs'
+  ];
+  const chunks = names.map((name) => {
+    const match = serverCode.match(new RegExp(`export function ${name}[\\s\\S]*?^}`, 'm'));
+    assert.ok(match, `${name} 함수가 존재해야 합니다`);
+    return match[0];
+  });
+  const transformed = await esbuild.transform(
+    `const KST_OFFSET_MS = 9 * 60 * 60 * 1000;\n${chunks.join('\n')}`,
+    { loader: 'ts', format: 'cjs' }
+  );
+  const sandbox = { exports: {}, module: { exports: {} }, Date, Math, Number, String, Map };
+  vm.createContext(sandbox);
+  vm.runInContext(transformed.code, sandbox);
+  const f = sandbox.module.exports;
+
+  // KST 14:00 은 05:00Z — parseScheduleTimeMs(시각 차이 계산용)와 달리 실제 경과 시각과 비교할 수 있어야 합니다.
+  assert.equal(f.parseDepartureTimeMs('2026-12-03 14:00'), Date.UTC(2026, 11, 3, 5, 0));
+  assert.equal(f.parseDepartureTimeMs('2026-12-03'), Date.UTC(2026, 11, 3, 14, 59), '시각이 없으면 그 날 23:59 KST 로 봅니다');
+  assert.equal(f.parseDepartureTimeMs(''), null);
+  assert.equal(f.parseDepartureTimeMs('미정'), null);
+
+  assert.equal(f.extractNotificationDepartureAt({ departureAt: '2026-12-03 14:00' }), '2026-12-03 14:00');
+  assert.equal(
+    f.extractNotificationDepartureAt({ changes: [{ field: 'ETB', newValue: '2026-12-03 10:00' }, { field: 'ATD', newValue: '2026-12-03 14:00' }] }),
+    '2026-12-03 14:00',
+    '출항 변경 알림은 변경 후 시각을 씁니다'
+  );
+  assert.equal(
+    f.extractNotificationDepartureAt({ body: '[HJNC] 테스트선호: 출항 시각 변경 (2026-12-03 12:00 → 2026-12-03 14:00, 2시간 지연) · 선석 변경 (A1 → A2)' }),
+    '2026-12-03 14:00',
+    '구조화 필드가 없는 구버전 문서는 본문에서 해석합니다'
+  );
+  assert.equal(f.extractNotificationDepartureAt({ changes: [{ field: 'ETB', newValue: '2026-12-03 10:00' }] }), '');
+
+  const index = f.buildVesselDepartureIndex([
+    { id: 'HJNC_V1_테스트선', data: { TERMINAL: 'HJNC', VSL_NM: '테스트선', ATD: '2026-12-03 14:00' } },
+    { id: 'HJNC_V2_테스트선', data: { TERMINAL: 'HJNC', VSL_NM: '테스트선', ATD: '2026-12-04 09:00' } },
+    { id: 'BNCT_V1_출항시각없는선', data: { TERMINAL: 'BNCT', VSL_NM: '출항시각없는선', ATD: '' } }
+  ]);
+  assert.equal(index.byVslId.get('HJNC_V1_테스트선'), f.parseDepartureTimeMs('2026-12-03 14:00'));
+  assert.equal(index.byName.get('HJNC|테스트선'), f.parseDepartureTimeMs('2026-12-04 09:00'), '같은 선박명이면 가장 늦은 출항을 씁니다');
+  assert.equal(index.byVslId.has('BNCT_V1_출항시각없는선'), false, '출항 시각이 없는 선박은 색인에 넣지 않습니다');
+
+  assert.equal(
+    f.resolveNotificationDepartureMs({ type: 'SCHEDULE_CHANGE', vslId: 'HJNC_V1_테스트선', departureAt: '2026-12-03 12:00' }, index),
+    f.parseDepartureTimeMs('2026-12-03 14:00'),
+    '출항이 다시 미뤄지면 선박의 최신 출항 시각을 따릅니다'
+  );
+  assert.equal(
+    f.resolveNotificationDepartureMs({ type: 'SCHEDULE_CHANGE', vslId: 'DGT_V9_없는선', departureAt: '2026-12-03 12:00' }, index),
+    f.parseDepartureTimeMs('2026-12-03 12:00'),
+    '스케줄 캐시에 없는 선박은 알림에 저장된 출항 시각을 씁니다'
+  );
+  assert.equal(
+    f.resolveNotificationDepartureMs({ type: 'SCHEDULE_CHANGE', terminal: 'HJNC', vesselName: '테스트선', changes: [{ field: 'ATD', newValue: '2026-12-03 12:00' }] }, index),
+    f.parseDepartureTimeMs('2026-12-03 12:00'),
+    '구버전 문서는 문서 자체의 출항 시각을 우선합니다'
+  );
+  assert.equal(
+    f.resolveNotificationDepartureMs({ type: 'SCHEDULE_CHANGE', terminal: 'hjnc', vesselName: ' 테스트선 ', changes: [{ field: 'BERTH_NO', newValue: 'A2' }] }, index),
+    f.parseDepartureTimeMs('2026-12-04 09:00'),
+    '자체 출항 시각이 없는 구버전 문서는 같은 터미널·선박명의 가장 늦은 출항을 씁니다'
+  );
+  assert.equal(f.resolveNotificationDepartureMs({ type: 'SCHEDULE_CHANGE', terminal: 'BNCT', vesselName: '출항시각없는선' }, index), null, '출항 시각을 모르면 삭제하지 않습니다');
+  assert.equal(f.resolveNotificationDepartureMs({ type: 'OPERATIONAL_NOTICE' }, index), null, '공지 등 다른 유형은 출항과 무관합니다');
+});
+
+test('출항 경과 알림 정리: 서버가 출항이 지난 일정 변경 알림을 삭제하고, 출항 시각이 바뀌면 기존 알림도 갱신한다', async () => {
+  const extractAsync = (name) => {
+    const match = serverCode.match(new RegExp(`export async function ${name}[\\s\\S]*?^}`, 'm'));
+    assert.ok(match, `${name} 함수가 존재해야 합니다`);
+    return match[0];
+  };
+  const transformed = await esbuild.transform(
+    [extractAsync('deletePassedDepartureNotifications'), extractAsync('syncVesselDepartureOnNotifications')].join('\n'),
+    { loader: 'ts', format: 'cjs' }
+  );
+  const sandbox = { exports: {}, module: { exports: {} } };
+  vm.createContext(sandbox);
+  vm.runInContext(transformed.code, sandbox);
+  const f = sandbox.module.exports;
+
+  const docs = [
+    { id: 'a', ref: 'ref-a', data: () => ({ type: 'SCHEDULE_CHANGE', vslId: 'HJNC_V1_테스트선', departureAtMs: 1000 }) },
+    { id: 'b', ref: 'ref-b', data: () => ({ type: 'SCHEDULE_CHANGE', vslId: 'HJNC_V1_테스트선', departureAtMs: 500 }) },
+    { id: 'c', ref: 'ref-c', data: () => ({ type: 'SCHEDULE_CHANGE', vslId: 'HJNC_V1_테스트선', departureAtMs: 12345 }) },
+    { id: 'd', ref: 'ref-d', data: () => ({ type: 'OPERATIONAL_NOTICE', vslId: 'HJNC_V1_테스트선', departureAtMs: 10 }) }
+  ];
+  const deleted = [];
+  const updated = [];
+  const firestore = {
+    collection: () => ({
+      where: (field, _op, value) => ({
+        get: async () => ({
+          docs: docs.filter((doc) => (field === 'departureAtMs' ? doc.data().departureAtMs <= value : doc.data()[field] === value))
+        })
+      })
+    }),
+    batch: () => ({
+      delete: (ref) => deleted.push(ref),
+      update: (ref, data) => updated.push({ ref, data }),
+      commit: async () => {}
+    })
+  };
+
+  assert.equal(await f.deletePassedDepartureNotifications(firestore, 2000), 2, '출항이 지난 일정 변경 알림만 삭제합니다');
+  assert.deepEqual(deleted, ['ref-a', 'ref-b']);
+  assert.equal(await f.deletePassedDepartureNotifications(firestore, 100), 0, '아직 출항 전이면 삭제하지 않습니다');
+
+  assert.equal(await f.syncVesselDepartureOnNotifications(firestore, 'HJNC_V1_테스트선', '2026-12-03 14:00', 12345), 2);
+  assert.deepEqual(updated.map((item) => item.ref), ['ref-a', 'ref-b'], '이미 최신인 알림과 다른 유형은 건드리지 않습니다');
+  assert.deepEqual(JSON.parse(JSON.stringify(updated[0].data)), { departureAt: '2026-12-03 14:00', departureAtMs: 12345 });
+});
+
+test('출항 경과 알림 정리: 매시간 스케줄 감시와 일일 DB 정리에 연결되어 있다', () => {
+  const watcherSource = serverCode.match(/export async function runScheduleChangeDetection[\s\S]*?^\/\/ --- 2순위/m)?.[0] || '';
+  assert.match(watcherSource, /vslId,\s*departureAt,\s*departureAtMs/, '새 일정 변경 알림에 선박 식별자와 출항 예정 시각을 저장해야 합니다');
+  assert.match(watcherSource, /syncVesselDepartureOnNotifications\(firestore, vslId, departureAt, departureAtMs\)/);
+  assert.match(watcherSource, /deletePassedDepartureNotifications\(firestore\)/);
+  assert.match(watcherSource, /deletedDepartedNotifications/);
+
+  const cleanupSource = serverCode.match(/export async function runDatabaseAutoCleanup[\s\S]*?export function buildFirestoreBackupObjectPath/m)?.[0] || '';
+  assert.match(cleanupSource, /buildVesselDepartureIndex\(/);
+  assert.match(cleanupSource, /resolveNotificationDepartureMs\(data, departureIndex\)/);
+  assert.match(cleanupSource, /departureMs <= nowMs/, '출항시간이 지난 알림만 삭제해야 합니다');
+});
+
+test('출항시간이 지난 선박 일정 변경 알림은 서버 삭제 전이라도 알림 센터에서 바로 사라진다', async () => {
+  const makeClassList = () => {
+    const values = new Set();
+    return {
+      add: (...n) => n.forEach((x) => values.add(x)),
+      remove: (...n) => n.forEach((x) => values.delete(x)),
+      contains: (x) => values.has(x),
+      toggle: (x, force) => { const on = force === undefined ? !values.has(x) : Boolean(force); if (on) values.add(x); else values.delete(x); return on; }
+    };
+  };
+  const elements = {
+    notiToggle: { setAttribute() {} },
+    notiList: { innerHTML: '' },
+    notiPanelUnread: { textContent: '' },
+    notiBadge: { classList: makeClassList(), hidden: true, textContent: '0' }
+  };
+  let snapshotListener = null;
+  let tick = null;
+  const query = {
+    where: () => query, orderBy: () => query, limit: () => query,
+    onSnapshot: (listener) => { snapshotListener = listener; return () => {}; }
+  };
+  const toasts = [];
+  const sandbox = {
+    console, Date, String, Number, Math, Set, Promise,
+    setInterval: (fn) => { tick = fn; return 1; },
+    clearInterval: () => { tick = null; },
+    currentWorkerId: '작업자D',
+    document: {
+      getElementById: (id) => elements[id] || null,
+      createElement: () => {
+        const el = { classList: makeClassList(), setAttribute() {}, _html: '' };
+        Object.defineProperty(el, 'innerHTML', {
+          get() { return el._html; },
+          set(value) {
+            el._html = value;
+            if (/id="notiList"/.test(value)) {
+              elements.notiList = { innerHTML: '' };
+              elements.notiPanelUnread = { textContent: '' };
+            }
+          }
+        });
+        return el;
+      },
+      body: { appendChild: (el) => { elements.notiPanel = el; } }
+    },
+    showToast: (message) => toasts.push(message),
+    db: { collection: () => query }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(notificationsCode, sandbox, { filename: 'public/js/notifications.js' });
+
+  assert.equal(sandbox.scheduleDateTimeToMs('2026-12-03 14:00'), Date.UTC(2026, 11, 3, 5, 0), 'KST 14:00 은 05:00Z');
+  assert.equal(sandbox.scheduleDateTimeToMs('2026-12-03'), Date.UTC(2026, 11, 3, 14, 59), '시각이 없으면 그 날 23:59 KST');
+  assert.equal(sandbox.scheduleDateTimeToMs(''), null);
+
+  await sandbox.initNotifications('작업자D');
+  assert.equal(typeof tick, 'function', '출항 경과를 다시 판정하는 주기 타이머가 등록되어야 합니다');
+
+  const now = Date.now();
+  const kst = (ms) => new Date(ms + 9 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  const doc = (id, data) => ({ id, data: () => data });
+  const docs = [
+    doc('departed-stored', { title: '출항한 선박', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: now - 7_000, departureAt: kst(now - 60_000), departureAtMs: now - 60_000 }),
+    doc('departed-change', { title: '출항 변경 후 경과', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: now - 6_000, changes: [{ field: 'ATD', oldValue: kst(now - 120_000), newValue: kst(now - 60_000), diffMinutes: 60 }] }),
+    doc('departed-body', { title: '본문만 있는 구버전', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: now - 5_000, body: `[HJNC] 테스트선호: 출항 시각 변경 (${kst(now - 120_000)} → ${kst(now - 60_000)}, 1시간 지연)` }),
+    doc('soon', { title: '곧 출항', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: now - 4_000, departureAt: kst(now + 30), departureAtMs: now + 30 }),
+    doc('future', { title: '출항 예정', type: 'SCHEDULE_CHANGE', read: true, createdAtMs: now - 3_000, departureAt: kst(now + 3_600_000), departureAtMs: now + 3_600_000 }),
+    doc('unknown', { title: '출항 시각 미상', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: now - 2_000, changes: [{ field: 'ETB', oldValue: kst(now - 7_200_000), newValue: kst(now - 3_600_000), diffMinutes: 60 }] }),
+    doc('notice', { title: '안전 공지', type: 'OPERATIONAL_NOTICE', read: true, createdAtMs: now - 1_000, body: '공지 본문' })
+  ];
+  snapshotListener({ forEach: (fn) => docs.forEach(fn), docChanges: () => [] });
+
+  assert.equal(elements.notiBadge.hidden, false);
+  assert.equal(elements.notiBadge.textContent, '4', '출항이 지난 알림 3건은 배지에서도 제외됩니다');
+  assert.equal(elements.notiPanelUnread.textContent, '알림 4개 · 새 알림 2개');
+  for (const hidden of ['출항한 선박', '출항 변경 후 경과', '본문만 있는 구버전']) {
+    assert.doesNotMatch(elements.notiList.innerHTML, new RegExp(hidden), `${hidden} 알림은 출항시간이 지났으므로 숨겨야 합니다`);
+  }
+  for (const shown of ['곧 출항', '출항 예정', '안전 공지']) {
+    assert.match(elements.notiList.innerHTML, new RegExp(shown), `${shown} 알림은 그대로 보여야 합니다`);
+  }
+  // 출항 시각을 모르는 일정 변경 알림(접안 변경만 있는 문서)은 삭제하지 않고 그대로 둡니다.
+  assert.match(elements.notiList.innerHTML, /<span class="noti-group-count">3건<\/span>/, '출항 시각 미상 알림도 목록에 남아야 합니다');
+  assert.match(elements.notiList.innerHTML, /접안/);
+
+  // 스냅샷이 바뀌지 않아도 출항시간이 지나면 주기 판정으로 사라져야 합니다.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  tick();
+  assert.equal(elements.notiBadge.textContent, '3', '출항시간이 막 지난 알림도 바로 제외됩니다');
+  assert.doesNotMatch(elements.notiList.innerHTML, /곧 출항/);
+  assert.match(elements.notiList.innerHTML, /출항 예정/);
+
+  // 이미 출항한 선박의 새 알림은 창을 띄우지 않고, 출항 전 선박의 새 알림만 띄웁니다.
+  const departedNew = doc('departed-new', { title: '이미 출항한 선박 새 알림', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: Date.now(), departureAtMs: Date.now() - 1_000 });
+  snapshotListener({ forEach: (fn) => [...docs, departedNew].forEach(fn), docChanges: () => [{ type: 'added', doc: departedNew }] });
+  assert.equal(elements.notiPanel, undefined, '이미 출항한 선박의 알림으로 알림 창이 열리면 안 됩니다');
+  assert.equal(toasts.length, 0);
+
+  const liveNew = doc('live-new', { title: '출항 전 선박 새 알림', type: 'SCHEDULE_CHANGE', read: false, createdAtMs: Date.now(), departureAtMs: Date.now() + 3_600_000 });
+  snapshotListener({ forEach: (fn) => [...docs, departedNew, liveNew].forEach(fn), docChanges: () => [{ type: 'added', doc: liveNew }] });
+  assert.equal(elements.notiPanel.classList.contains('is-open'), true);
+  assert.equal(toasts.length, 1);
+  assert.match(elements.notiList.innerHTML, /출항 전 선박 새 알림/);
+  assert.doesNotMatch(elements.notiList.innerHTML, /이미 출항한 선박 새 알림/);
+
+  sandbox.stopNotifications();
+  assert.equal(tick, null, '로그아웃하면 주기 타이머를 해제해야 합니다');
+});
