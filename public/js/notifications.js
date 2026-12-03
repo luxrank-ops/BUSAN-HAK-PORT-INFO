@@ -11,6 +11,9 @@ let notiAnnouncedIds = new Set();
 let notiSubscriptionVersion = 0;
 // 알림 창은 처음 열 때 만들어지므로, 그 전에 받은 최신 스냅샷을 보관했다가 창 생성 즉시 그려 줍니다.
 let notiLastSnapshot = null;
+// 출항시간이 지나 화면에서 숨긴 알림 id — 스냅샷이 바뀌지 않아도 주기적으로 다시 판정합니다.
+let notiDepartedIds = new Set();
+let notiDepartureTimer = null;
 let fcmInitPromise = null;
 let fcmServiceWorkerRegistrationPromise = null;
 let fcmMessagingInstance = null;
@@ -239,6 +242,46 @@ function parseScheduleDateTime(value) {
         date: `${match[2].padStart(2, "0")}/${match[3].padStart(2, "0")}`,
         time: match[4] !== undefined ? `${match[4].padStart(2, "0")}:${match[5]}` : ""
     };
+}
+
+const NOTIFICATION_KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * "2026-12-02 08:00" (한국 표준시) → epoch ms. 서버의 parseDepartureTimeMs 와 같은 규칙입니다.
+ * 시각이 없는 날짜-only 값은 그 날의 마지막 순간(23:59 KST)으로 봅니다.
+ */
+function scheduleDateTimeToMs(value) {
+    const parsed = parseScheduleDateTime(value);
+    if (!parsed) return null;
+    const [year, month, day] = parsed.dateKey.split("-").map(Number);
+    if (![year, month, day].every(Number.isFinite)) return null;
+    if (!parsed.time) return Date.UTC(year, month - 1, day, 23, 59) - NOTIFICATION_KST_OFFSET_MS;
+    const [hour, minute] = parsed.time.split(":").map(Number);
+    if (![hour, minute].every(Number.isFinite)) return null;
+    return Date.UTC(year, month - 1, day, hour, minute) - NOTIFICATION_KST_OFFSET_MS;
+}
+
+/**
+ * 알림 문서가 가리키는 선박의 출항 예정 시각(ms). 선박 일정 변경 알림이 아니거나 알 수 없으면 null.
+ * 서버가 저장한 departureAt(Ms) → 출항 변경 알림의 변경 후 값 → (구버전) 본문 순으로 해석합니다.
+ */
+function notificationDepartureAtMs(data) {
+    if (String(data?.type || "") !== "SCHEDULE_CHANGE") return null;
+    const stored = Number(data?.departureAtMs);
+    if (Number.isFinite(stored) && stored > 0) return stored;
+    const changes = Array.isArray(data?.changes) ? data.changes : [];
+    const atdChange = changes.find((change) => String(change?.field || "").toUpperCase() === "ATD");
+    const direct = scheduleDateTimeToMs(data?.departureAt) ?? scheduleDateTimeToMs(atdChange?.newValue);
+    if (direct !== null) return direct;
+    const parsed = parseScheduleChangeBody(data?.body);
+    const bodyAtd = parsed?.changes?.find((change) => change.field === "ATD");
+    return bodyAtd ? scheduleDateTimeToMs(bodyAtd.newValue) : null;
+}
+
+/** 출항시간이 지난 선박 일정 변경 알림인지 판정합니다. 출항 시각을 모르면 삭제하지 않습니다. */
+function notificationHasDeparted(data, nowMs = Date.now()) {
+    const departureMs = notificationDepartureAtMs(data);
+    return departureMs !== null && departureMs <= nowMs;
 }
 
 /**
@@ -645,21 +688,63 @@ function allNotificationDocs(snapshot) {
     return docs;
 }
 
-function visibleNotificationDocs(snapshot) {
-    const docs = allNotificationDocs(snapshot);
-    // 복합 인덱스가 아직 만들어지는 동안의 대체 조회도 화면에서는 최신 20건처럼 보입니다.
-    return docs.sort((left, right) => {
-        const diff = notificationCreatedAtMs(right?.data?.()) - notificationCreatedAtMs(left?.data?.());
-        return diff || String(right?.id || '').localeCompare(String(left?.id || ''));
-    }).slice(0, NOTIFICATION_VISIBLE_LIMIT);
+/** 출항시간이 지나 숨겨야 할 알림의 id 집합 */
+function departedNotificationIds(snapshot, nowMs) {
+    const ids = new Set();
+    for (const doc of allNotificationDocs(snapshot)) {
+        const id = String(doc?.id || '');
+        if (id && notificationHasDeparted(doc?.data?.() || {}, nowMs)) ids.add(id);
+    }
+    return ids;
+}
+
+/** 화면에 보여 줄 알림(출항시간이 지난 선박 일정 변경 알림 제외)을 최신순으로 정렬한 목록 */
+function activeNotificationDocs(snapshot) {
+    const nowMs = Date.now();
+    // 서버가 문서를 지우기 전이라도 출항시간이 지난 순간 바로 숨깁니다.
+    return allNotificationDocs(snapshot)
+        .filter((doc) => !notificationHasDeparted(doc?.data?.() || {}, nowMs))
+        .sort((left, right) => {
+            const diff = notificationCreatedAtMs(right?.data?.()) - notificationCreatedAtMs(left?.data?.());
+            return diff || String(right?.id || '').localeCompare(String(left?.id || ''));
+        });
+}
+
+// 출항시간이 지나면 알림이 사라져야 하므로, 스냅샷이 바뀌지 않아도 주기적으로 다시 판정합니다.
+const NOTIFICATION_DEPARTURE_CHECK_INTERVAL_MS = 30_000;
+
+function sameNotificationIdSet(left, right) {
+    if (left.size !== right.size) return false;
+    for (const id of left) if (!right.has(id)) return false;
+    return true;
+}
+
+function refreshDepartedNotifications() {
+    if (!notiLastSnapshot) return;
+    const next = departedNotificationIds(notiLastSnapshot, Date.now());
+    if (sameNotificationIdSet(next, notiDepartedIds)) return;
+    notiDepartedIds = next;
+    renderNotificationRows(notiLastSnapshot);
+}
+
+function startDepartureTicker() {
+    if (notiDepartureTimer !== null || typeof setInterval !== 'function') return;
+    notiDepartureTimer = setInterval(refreshDepartedNotifications, NOTIFICATION_DEPARTURE_CHECK_INTERVAL_MS);
+}
+
+function stopDepartureTicker() {
+    if (notiDepartureTimer === null) return;
+    if (typeof clearInterval === 'function') clearInterval(notiDepartureTimer);
+    notiDepartureTimer = null;
 }
 
 function renderNotificationRows(snapshot) {
     let unreadCount = 0;
     let html = '';
-    const docs = visibleNotificationDocs(snapshot);
+    const activeDocs = activeNotificationDocs(snapshot);
+    const docs = activeDocs.slice(0, NOTIFICATION_VISIBLE_LIMIT);
     // 복합 색인 대체 조회(제한 없음)일 때만 20건을 넘는 알림이 더 있는지 알 수 있습니다.
-    const hasMore = allNotificationDocs(snapshot).length > docs.length;
+    const hasMore = activeDocs.length > NOTIFICATION_VISIBLE_LIMIT;
     if (!docs.length) {
         html = '<div class="noti-empty-state"><span aria-hidden="true">✨</span><strong>도착한 알림이 없습니다.</strong><p>새 소식이 생기면 이 창으로 바로 알려드릴게요.</p></div>';
     } else {
@@ -843,6 +928,7 @@ function subscribeToNotifications(userId, version, useFallbackQuery) {
                 ? snapshot.docChanges().filter((change) => change.type === 'added')
                 : [];
             notiLastSnapshot = snapshot;
+            notiDepartedIds = departedNotificationIds(snapshot, Date.now());
             renderNotificationRows(snapshot);
             notiInitialSnapshotLoaded = true;
 
@@ -850,7 +936,10 @@ function subscribeToNotifications(userId, version, useFallbackQuery) {
                 const id = String(change.doc?.id || '');
                 if (id && notiAnnouncedIds.has(id)) return;
                 if (id) notiAnnouncedIds.add(id);
-                showIncomingNotification(change.doc?.data?.() || {});
+                const data = change.doc?.data?.() || {};
+                // 이미 출항한 선박의 알림은 창을 띄우지 않습니다(목록에서도 바로 숨겨집니다).
+                if (notificationHasDeparted(data, Date.now())) return;
+                showIncomingNotification(data);
             });
         }, (error) => {
             if (version !== notiSubscriptionVersion || String(userId) !== notiActiveUserId) return;
@@ -890,6 +979,8 @@ async function initNotifications(userId) {
     notiInitialSnapshotLoaded = false;
     notiAnnouncedIds = new Set();
     notiLastSnapshot = null;
+    notiDepartedIds = new Set();
+    startDepartureTicker();
 
     // 기존 로그인 정보(localStorage)가 먼저 복원되어도 Firestore 구독은 인증 완료 뒤에 시작합니다.
     try {
@@ -912,6 +1003,8 @@ function stopNotifications() {
     notiInitialSnapshotLoaded = false;
     notiAnnouncedIds = new Set();
     notiLastSnapshot = null;
+    notiDepartedIds = new Set();
+    stopDepartureTicker();
     // 다음 로그인은 토큰을 해당 계정에 다시 연결해야 합니다.
     fcmRegisteredUserId = "";
     if (typeof document === 'undefined') return;

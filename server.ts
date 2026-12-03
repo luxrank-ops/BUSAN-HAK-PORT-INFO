@@ -725,7 +725,8 @@ export const automationRuntimeStatus = {
     lastSuccessAt: null as string | null,
     lastError: null as string | null,
     changedVesselsDetected: 0,
-    notificationsSent: 0
+    notificationsSent: 0,
+    deletedDepartedNotifications: 0
   },
   // 난작업 모선 D-1(전날 오전 8시) 입항 푸시 — 매시간 크론(schedule-watch) 안에서 함께 돕니다.
   nanWorkReminder: {
@@ -742,7 +743,8 @@ export const automationRuntimeStatus = {
     lastSuccessAt: null as string | null,
     lastError: null as string | null,
     deletedScheduleCacheDocs: 0,
-    deletedNotificationDocs: 0
+    deletedNotificationDocs: 0,
+    deletedDepartedNotificationDocs: 0
   },
   weeklyBackup: {
     lastRunAt: null as string | null,
@@ -918,6 +920,148 @@ export function detectVesselScheduleChanges(previous: any, current: any): any[] 
     changes.push({ field: 'BERTH_NO', oldValue: oldBerth, newValue: newBerth, diffMinutes: null });
   }
   return changes;
+}
+
+// --- 출항 경과 알림 정리 (알림 센터) ---
+// 선박 일정 변경 알림은 해당 선박의 출항시간이 지나면 알림 센터에서 삭제합니다.
+// 화면(notifications.js)은 출항시간이 지난 순간 바로 숨기고, 서버는 여기서 Firestore 문서를 실제로 지웁니다.
+export const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/**
+ * 선박 일정 문자열("YYYY-MM-DD HH:MM", 한국 표준시)을 실제 epoch ms 로 바꿉니다.
+ * parseScheduleTimeMs() 는 두 시각의 차이만 계산하도록 KST 벽시계 값을 UTC 로 그대로 읽기 때문에,
+ * 현재 시각(Date.now())과 비교하면 출항이 9시간 늦게 지나간 것으로 판정됩니다. 그래서 출항 경과
+ * 판정에는 반드시 이 함수를 씁니다. 시각이 없는 날짜-only 값은 그 날의 마지막 순간(23:59 KST)으로
+ * 봅니다 — 출항 시각을 모르는 선박의 알림을 자정에 지워 버리지 않기 위함입니다.
+ */
+export function parseDepartureTimeMs(raw: any): number | null {
+  const norm = normalizeDateTimeStr(raw);
+  if (!norm) return null;
+  const base = parseScheduleTimeMs(norm);
+  if (base === null) return null;
+  const hasTime = /\s\d{2}:\d{2}$/.test(norm);
+  return (hasTime ? base : base + (23 * 60 + 59) * 60 * 1000) - KST_OFFSET_MS;
+}
+
+/**
+ * 일정 변경 알림 문서에서 출항 예정 시각 문자열을 해석합니다.
+ * 저장된 departureAt → changes 의 ATD 변경 후 값 → 본문 순으로 찾습니다.
+ */
+export function extractNotificationDepartureAt(data: any): string {
+  const stored = normalizeDateTimeStr(data?.departureAt);
+  if (stored) return stored;
+  const changes = Array.isArray(data?.changes) ? data.changes : [];
+  const atdChange = changes.find((change: any) => String(change?.field || '').toUpperCase() === 'ATD');
+  const fromChange = normalizeDateTimeStr(atdChange?.newValue);
+  if (fromChange) return fromChange;
+  // 구조화 필드가 없는 구버전 문서: "[터미널] 선박호: 출항 시각 변경 (이전 → 이후, 1.5시간 지연)"
+  const fromBody = String(data?.body || '').match(/출항 시각 변경 \((.+?)\s*→\s*(.+?)(?:,|\))/);
+  return normalizeDateTimeStr(fromBody?.[2]);
+}
+
+/** 터미널 + 선박명으로 출항 시각을 찾기 위한 정규화 키 (vslId 가 없는 구버전 알림 문서용) */
+export function vesselDepartureNameKey(terminal: any, vesselName: any): string {
+  const t = String(terminal || '').trim().toUpperCase();
+  const v = String(vesselName || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  return t && v ? `${t}|${v}` : '';
+}
+
+export interface VesselDepartureIndex {
+  byVslId: Map<string, number>;
+  byName: Map<string, number>;
+}
+
+/**
+ * 스케줄 캐시 행에서 선박별 출항 시각(ms) 색인을 만듭니다.
+ * 같은 선박명이 여러 항차로 있으면 가장 늦은 출항을 씁니다(알림을 일찍 지우지 않으려고).
+ */
+export function buildVesselDepartureIndex(rows: Array<{ id: string; data: Record<string, any> }>): VesselDepartureIndex {
+  const byVslId = new Map<string, number>();
+  const byName = new Map<string, number>();
+  for (const row of rows) {
+    const data = row?.data || {};
+    const atdMs = parseDepartureTimeMs(data.ATD);
+    if (atdMs === null) continue;
+    const id = String(row?.id || '').trim();
+    if (id) byVslId.set(id, Math.max(byVslId.get(id) ?? -Infinity, atdMs));
+    const nameKey = vesselDepartureNameKey(data.TERMINAL, data.VSL_NM);
+    if (nameKey) byName.set(nameKey, Math.max(byName.get(nameKey) ?? -Infinity, atdMs));
+  }
+  return { byVslId, byName };
+}
+
+/**
+ * 알림 문서가 가리키는 선박의 출항 시각(ms). 일정 변경 알림이 아니거나 알 수 없으면 null.
+ * - vslId 가 있으면 그 선박의 가장 최근 출항 시각(스케줄 캐시 기준)을 씁니다.
+ * - 구버전 문서는 문서 자체의 출항 시각을 우선 쓰고, 없으면 같은 터미널·선박명의 가장 늦은 출항을 씁니다.
+ */
+export function resolveNotificationDepartureMs(data: any, index: VesselDepartureIndex): number | null {
+  if (String(data?.type || '') !== 'SCHEDULE_CHANGE') return null;
+  const vslId = String(data?.vslId || '').trim();
+  if (vslId) {
+    const latest = index.byVslId.get(vslId);
+    if (latest !== undefined) return latest;
+    return parseDepartureTimeMs(extractNotificationDepartureAt(data));
+  }
+  const own = parseDepartureTimeMs(extractNotificationDepartureAt(data));
+  if (own !== null) return own;
+  const nameKey = vesselDepartureNameKey(data?.terminal, data?.vesselName);
+  if (!nameKey) return null;
+  return index.byName.get(nameKey) ?? null;
+}
+
+/** 출항 시각이 지난 선박 일정 변경 알림을 Firestore 에서 실제로 삭제합니다. */
+export async function deletePassedDepartureNotifications(firestore: any, nowMs: number = Date.now()): Promise<number> {
+  // departureAtMs(선박의 최신 출항 시각으로 계속 갱신됨)만으로 조회하므로 터미널 수집이 실패해도 동작하고,
+  // 읽기 비용도 지워야 할 알림만큼만 듭니다. 다른 유형의 알림에는 이 필드가 없어 조회되지 않습니다.
+  const snapshot = await firestore.collection('notifications').where('departureAtMs', '<=', nowMs).get();
+  let deleted = 0;
+  let batch = firestore.batch();
+  let batchCount = 0;
+  for (const doc of snapshot.docs) {
+    if (String(doc.data()?.type || '') !== 'SCHEDULE_CHANGE') continue;
+    batch.delete(doc.ref);
+    batchCount += 1;
+    deleted += 1;
+    if (batchCount >= 400) {
+      await batch.commit();
+      batch = firestore.batch();
+      batchCount = 0;
+    }
+  }
+  if (batchCount > 0) await batch.commit();
+  return deleted;
+}
+
+/**
+ * 선박의 출항 시각이 바뀌면 기존 일정 변경 알림의 departureAt(Ms) 도 최신 값으로 맞춥니다.
+ * 그래야 화면에서 "실제 출항시간이 지난 순간"에 알림이 사라집니다.
+ */
+export async function syncVesselDepartureOnNotifications(
+  firestore: any,
+  vslId: string,
+  departureAt: string,
+  departureAtMs: number
+): Promise<number> {
+  const snapshot = await firestore.collection('notifications').where('vslId', '==', vslId).get();
+  let updated = 0;
+  let batch = firestore.batch();
+  let batchCount = 0;
+  for (const doc of snapshot.docs) {
+    const data = doc.data() || {};
+    if (String(data.type || '') !== 'SCHEDULE_CHANGE') continue;
+    if (Number(data.departureAtMs) === departureAtMs) continue;
+    batch.update(doc.ref, { departureAt, departureAtMs });
+    batchCount += 1;
+    updated += 1;
+    if (batchCount >= 400) {
+      await batch.commit();
+      batch = firestore.batch();
+      batchCount = 0;
+    }
+  }
+  if (batchCount > 0) await batch.commit();
+  return updated;
 }
 
 function stripTags(html: string): string {
@@ -1900,15 +2044,16 @@ export async function deliverActiveEmergencyNoticeNotifications(expectedRevision
   return created;
 }
 
-export async function runScheduleChangeDetection(): Promise<{ changedVessels: number; notificationsSent: number }> {
+export async function runScheduleChangeDetection(): Promise<{ changedVessels: number; notificationsSent: number; deletedDepartedNotifications: number }> {
   automationRuntimeStatus.scheduleWatcher.lastRunAt = new Date().toISOString();
   let changedVessels = 0;
   let notificationsSent = 0;
+  let deletedDepartedNotifications = 0;
 
   try {
     if (getApps().length === 0) {
       console.log('[CRON] Firebase Admin이 초기화되지 않아 스케줄러를 종료합니다.');
-      return { changedVessels: 0, notificationsSent: 0 };
+      return { changedVessels: 0, notificationsSent: 0, deletedDepartedNotifications: 0 };
     }
     const firestore = getFirestore();
 
@@ -2049,6 +2194,13 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
           }))
           .sort((a, b) => a.field.localeCompare(b.field)));
 
+        // 출항 경과 시 알림을 삭제하려면 알림마다 선박 식별자와 출항 예정 시각을 알아야 합니다.
+        const departureAt = normalizeDateTimeStr(v.ATD);
+        const departureAtMs = parseDepartureTimeMs(departureAt);
+        const departureFields = departureAt && departureAtMs !== null
+          ? { vslId, departureAt, departureAtMs }
+          : { vslId };
+
         const recipients = registeredUsersSnapshot.docs;
         for (let offset = 0; offset < recipients.length; offset += 20) {
           const batchResults = await Promise.all(recipients.slice(offset, offset + 20).map(async (user: any) => {
@@ -2072,6 +2224,7 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
                   terminal: v.TERMINAL,
                   vesselName: v.VSL_NM,
                   changes: scheduleChanges,
+                  ...departureFields,
                   read: false,
                   createdAt: FieldValue.serverTimestamp(),
                   createdAtMs: Date.now()
@@ -2088,23 +2241,42 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
           }));
           notificationsSent += batchResults.filter(Boolean).length;
         }
+
+        // 출항 시각이 다시 바뀌면 이미 보낸 알림의 출항 시각도 최신 값으로 맞춥니다.
+        if (departureAt && departureAtMs !== null) {
+          try {
+            await syncVesselDepartureOnNotifications(firestore, vslId, departureAt, departureAtMs);
+          } catch (syncErr: any) {
+            console.warn(`[NOTIFICATION] ${v.VSL_NM} 출항 시각 동기화 실패:`, syncErr?.message || syncErr);
+          }
+        }
       }
     }
 
     await flushCacheWrites();
+    // 출항시간이 지난 선박 일정 변경 알림을 알림 센터(DB)에서 실제로 삭제합니다.
+    try {
+      deletedDepartedNotifications = await deletePassedDepartureNotifications(firestore);
+      if (deletedDepartedNotifications > 0) {
+        console.log(`[CRON] 출항 경과 알림 ${deletedDepartedNotifications}건 삭제`);
+      }
+    } catch (deleteErr: any) {
+      console.warn('[NOTIFICATION] 출항 경과 알림 삭제 실패:', deleteErr?.message || deleteErr);
+    }
     try { await deliverActiveEmergencyNoticeNotifications(); } catch (noticeErr: any) { console.warn('[NOTICE] 예약 공지 알림 전달 실패:', noticeErr?.message || noticeErr); }
 
     automationRuntimeStatus.scheduleWatcher.lastSuccessAt = new Date().toISOString();
     automationRuntimeStatus.scheduleWatcher.lastError = null;
     automationRuntimeStatus.scheduleWatcher.changedVesselsDetected += changedVessels;
     automationRuntimeStatus.scheduleWatcher.notificationsSent += notificationsSent;
-    console.log(`[CRON] 선박 스케줄 변경 감지 완료 (변동 선박 ${changedVessels}척, 알림 ${notificationsSent}건)`);
+    automationRuntimeStatus.scheduleWatcher.deletedDepartedNotifications += deletedDepartedNotifications;
+    console.log(`[CRON] 선박 스케줄 변경 감지 완료 (변동 선박 ${changedVessels}척, 알림 ${notificationsSent}건, 출항 경과 알림 ${deletedDepartedNotifications}건 삭제)`);
   } catch (error: any) {
     automationRuntimeStatus.scheduleWatcher.lastError = error?.message || String(error);
     console.error('[CRON] 스케줄 감지 에러 발생:', error);
   }
 
-  return { changedVessels, notificationsSent };
+  return { changedVessels, notificationsSent, deletedDepartedNotifications };
 }
 
 // --- 2순위: 데이터베이스 자가 정리(Auto-Cleanup) 및 주간 정기 백업 자동화 ---
@@ -2130,15 +2302,17 @@ export function extractDocTimestampMs(docData: Record<string, any>, primaryField
  * 매일 새벽 3시 실행:
  * 1) 30일 이상 지난 vessel_schedules_cache 문서 자동 삭제
  * 2) 읽은 지(read: true) 14일 이상 지난 notifications 문서 자동 삭제
+ * 3) 출항시간이 지난 선박 일정 변경 알림 삭제 (매시간 스케줄 감시가 놓친 것 + vslId 가 없는 구버전 문서)
  */
-export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promise<{ deletedCacheDocs: number; deletedNotiDocs: number }> {
+export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promise<{ deletedCacheDocs: number; deletedNotiDocs: number; deletedDepartedNotiDocs: number }> {
   automationRuntimeStatus.autoCleanup.lastRunAt = new Date(nowMs).toISOString();
   let deletedCacheDocs = 0;
   let deletedNotiDocs = 0;
+  let deletedDepartedNotiDocs = 0;
 
   try {
     if (getApps().length === 0) {
-      return { deletedCacheDocs: 0, deletedNotiDocs: 0 };
+      return { deletedCacheDocs: 0, deletedNotiDocs: 0, deletedDepartedNotiDocs: 0 };
     }
     const firestore = getFirestore();
     const cacheCutoffMs = nowMs - SCHEDULE_CACHE_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -2168,7 +2342,15 @@ export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promis
       await batch.commit();
     }
 
-    // 2) 읽은 지 14일 지난 notifications + 미읽음 상태로 90일 경과한 오래된 notifications 정리
+    // 2) 출항시간이 지난 선박 일정 변경 알림 + 읽은 지 14일 지난 notifications + 미읽음 상태로 90일 경과한 오래된 notifications 정리
+    //    출항 경과 판정용 색인은 방금 읽은 스케줄 캐시 전체로 만듭니다.
+    const departureIndex = buildVesselDepartureIndex(
+      cacheSnap.docs.map((doc: any) => ({ id: doc.id, data: doc.data() || {} }))
+    );
+    const hasDeparted = (data: Record<string, any>) => {
+      const departureMs = resolveNotificationDepartureMs(data, departureIndex);
+      return departureMs !== null && departureMs <= nowMs;
+    };
     const unreadNotiCutoffMs = nowMs - UNREAD_NOTIFICATION_TTL_DAYS * 24 * 60 * 60 * 1000;
     const [readNotiSnap, unreadNotiSnap] = await Promise.all([
       firestore.collection('notifications').where('read', '==', true).get(),
@@ -2188,6 +2370,11 @@ export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promis
     };
     for (const doc of readNotiSnap.docs) {
       const data = doc.data() || {};
+      if (hasDeparted(data)) {
+        deletedDepartedNotiDocs += 1;
+        await queueNotiDelete(doc.ref);
+        continue;
+      }
       const readMs = extractDocTimestampMs(data, 'readAt', 'createdAt') ?? extractDocTimestampMs(data, 'createdAtMs');
       if (readMs !== null && readMs < notiCutoffMs) {
         await queueNotiDelete(doc.ref);
@@ -2195,6 +2382,11 @@ export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promis
     }
     for (const doc of unreadNotiSnap.docs) {
       const data = doc.data() || {};
+      if (hasDeparted(data)) {
+        deletedDepartedNotiDocs += 1;
+        await queueNotiDelete(doc.ref);
+        continue;
+      }
       const createdMs = extractDocTimestampMs(data, 'createdAt', 'createdAtMs');
       if (createdMs !== null && createdMs < unreadNotiCutoffMs) {
         await queueNotiDelete(doc.ref);
@@ -2232,13 +2424,14 @@ export async function runDatabaseAutoCleanup(nowMs: number = Date.now()): Promis
     automationRuntimeStatus.autoCleanup.lastError = null;
     automationRuntimeStatus.autoCleanup.deletedScheduleCacheDocs += deletedCacheDocs;
     automationRuntimeStatus.autoCleanup.deletedNotificationDocs += deletedNotiDocs;
-    console.log(`[CLEANUP] DB 자가 정리 완료: 스케줄 캐시 ${deletedCacheDocs}건, 읽은 알림 ${deletedNotiDocs}건 삭제`);
+    automationRuntimeStatus.autoCleanup.deletedDepartedNotificationDocs += deletedDepartedNotiDocs;
+    console.log(`[CLEANUP] DB 자가 정리 완료: 스케줄 캐시 ${deletedCacheDocs}건, 알림 ${deletedNotiDocs}건(출항 경과 ${deletedDepartedNotiDocs}건 포함) 삭제`);
   } catch (err: any) {
     automationRuntimeStatus.autoCleanup.lastError = err?.message || String(err);
     console.error('[CLEANUP] DB 자가 정리 오류:', err);
   }
 
-  return { deletedCacheDocs, deletedNotiDocs };
+  return { deletedCacheDocs, deletedNotiDocs, deletedDepartedNotiDocs };
 }
 
 /**
@@ -3445,13 +3638,13 @@ export async function runServerWeeklySelfCheck(
 // (매시간 스케줄 감시 — .github/workflows/cron-schedule-watch.yml)가
 // 아래의 /api/cron/* 엔드포인트를 호출해 동일한 작업을 실행합니다.
 if (process.env.NODE_ENV !== 'test' && !IS_VERCEL) {
-  // 1) 매 정각 터미널 스케줄 수집 및 출항 시각 변경·접안 시각 1시간 이상 변동 알림
+  // 1) 매 정각 터미널 스케줄 수집 및 출항 시각 변경·접안 시각 1시간 이상 변동 알림 + 출항시간이 지난 일정 변경 알림 삭제
   cron.schedule('0 * * * *', () => {
     console.log('[CRON] 선박 출항/접안 스케줄 변경 감지 시작...', new Date().toISOString());
     void runScheduleChangeDetection();
   });
 
-  // 2) 매일 새벽 3시(0 3 * * *) 스케줄 캐시(30일) 및 읽은 알림(14일) TTL 자동 삭제
+  // 2) 매일 새벽 3시(0 3 * * *) 스케줄 캐시(30일)·읽은 알림(14일) TTL 및 출항 경과 알림 정리
   cron.schedule('0 3 * * *', () => {
     console.log('[CRON] 데이터베이스 TTL 자가 정리 시작...', new Date().toISOString());
     void runDatabaseAutoCleanup();
@@ -6235,7 +6428,7 @@ export function resolveBackupDir(): string {
 //   두 경로 모두 동일 핸들러를 사용하며 CRON_SECRET 인증(401/503)이 동일하게 적용됩니다.
 //   (Vercel catch-all 은 2세그먼트 이상 경로를 함수로 매칭시키지 못해 플랫폼 404 가 납니다)
 
-// 1) 선박 출항/접안 스케줄 변경 감지 + FCM 푸시 알림
+// 1) 선박 출항/접안 스케줄 변경 감지 + FCM 푸시 알림 + 출항시간이 지난 일정 변경 알림 삭제
 //    (매시간 — Vercel Hobby 플랜 제약으로 GitHub Actions 예약 워크플로가 트리거)
 const cronScheduleWatchHandler = async (req: Request, res: Response) => {
   if (!authorizeCronRequest(req, res)) return;
@@ -6256,7 +6449,7 @@ const cronScheduleWatchHandler = async (req: Request, res: Response) => {
 app.get('/api/cron/schedule-watch', cronScheduleWatchHandler);
 app.get('/api/cron-schedule-watch', cronScheduleWatchHandler);
 
-// 2) DB 자가 정리(30일 지난 스케줄 캐시 / 14일 지난 읽은 알림) — Vercel Cron 매일 03시
+// 2) DB 자가 정리(30일 지난 스케줄 캐시 / 14일 지난 읽은 알림 / 출항 경과 알림) — Vercel Cron 매일 03시
 const cronDailyCleanupHandler = async (req: Request, res: Response) => {
   if (!authorizeCronRequest(req, res)) return;
   try {
