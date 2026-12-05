@@ -549,12 +549,70 @@ function buildPaginationButtonsHtml(totalPages, curr, handlerName) {
 
 let currentEditPostId = null;
 
+// 관리자 비밀번호 입력: 브라우저 기본 prompt() 대신 화면 안 입력칸(모달)을 사용합니다.
+// type="password" 입력칸이라 비밀번호 관리자 자동완성도 동작합니다.
+function promptAdminPasswordInline(message) {
+    return new Promise((resolve) => {
+        const old = document.getElementById("adminPwInlineModal");
+        if (old) old.remove();
+        const overlay = document.createElement("div");
+        overlay.id = "adminPwInlineModal";
+        overlay.setAttribute("role", "dialog");
+        overlay.setAttribute("aria-modal", "true");
+        overlay.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:16px;";
+        const box = document.createElement("form");
+        box.autocomplete = "on";
+        box.style.cssText = "background:#fff;color:#0f172a;border-radius:14px;padding:20px;width:100%;max-width:360px;box-shadow:0 10px 30px rgba(0,0,0,0.25);font-family:inherit;";
+        const label = document.createElement("label");
+        label.htmlFor = "adminPwInlineInput";
+        label.textContent = message || "관리자 비밀번호를 입력하세요:";
+        label.style.cssText = "display:block;font-weight:800;font-size:0.95rem;margin-bottom:10px;line-height:1.4;";
+        const user = document.createElement("input");
+        user.type = "text"; user.name = "username"; user.autocomplete = "username"; user.value = "admin";
+        user.style.display = "none"; user.tabIndex = -1; user.setAttribute("aria-hidden", "true");
+        const input = document.createElement("input");
+        input.type = "password";
+        input.id = "adminPwInlineInput";
+        input.name = "password";
+        input.autocomplete = "current-password";
+        input.style.cssText = "width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:1rem;";
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:8px;margin-top:14px;";
+        const cancel = document.createElement("button");
+        cancel.type = "button"; cancel.id = "adminPwInlineCancel"; cancel.textContent = "취소";
+        cancel.style.cssText = "flex:1;padding:11px;border-radius:10px;border:1px solid #cbd5e1;background:#f1f5f9;font-weight:700;cursor:pointer;";
+        const ok = document.createElement("button");
+        ok.type = "submit"; ok.id = "adminPwInlineSubmit"; ok.textContent = "확인";
+        ok.style.cssText = "flex:1;padding:11px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-weight:800;cursor:pointer;";
+        row.append(cancel, ok);
+        box.append(label, user, input, row);
+        overlay.appendChild(box);
+        let done = false;
+        const finish = (value) => {
+            if (done) return;
+            done = true;
+            document.removeEventListener("keydown", onKey, true);
+            overlay.remove();
+            resolve(value);
+        };
+        const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); finish(null); } };
+        box.addEventListener("submit", (e) => { e.preventDefault(); finish(input.value || null); });
+        cancel.addEventListener("click", () => finish(null));
+        overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(null); });
+        document.addEventListener("keydown", onKey, true);
+        document.body.appendChild(overlay);
+        setTimeout(() => { try { input.focus(); } catch (e) {} }, 30);
+    });
+}
 async function safeGet(ref) { if (!ref) return null; try { return await ref.get(); } catch (e) { return null; } }
 async function verifyAdmin(forcePrompt = false) {
     await ensureAnonymousAuth();
     if (!forcePrompt && isAdminSessionVerified && hasServerBackedAdminAccess()) return true;
 
-    const inputPw = prompt("관리자 비밀번호(또는 관리자 이메일:비밀번호)를 입력하세요:");
+    const adminPwMessage = "관리자 비밀번호(또는 관리자 이메일:비밀번호)를 입력하세요:";
+    const inputPw = (typeof promptAdminPasswordInline === "function" && typeof document !== "undefined" && typeof document.createElement === "function" && document.body)
+        ? await promptAdminPasswordInline(adminPwMessage)
+        : prompt(adminPwMessage);
     if (!inputPw) return false;
     const raw = inputPw.trim();
 
