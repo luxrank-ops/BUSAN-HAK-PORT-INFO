@@ -1,10 +1,10 @@
 {
-  "kstDate": "2026-12-01",
-  "generatedAt": "2026-12-01T08:54:21.430Z",
-  "kstDateTime": "2026-12-01 (화) 17:54:21 KST",
+  "kstDate": "2026-12-05",
+  "generatedAt": "2026-12-05T01:38:55.581Z",
+  "kstDateTime": "2026-12-05 (토) 10:38:55 KST",
   "summary": {
-    "total": 119,
-    "pass": 119,
+    "total": 123,
+    "pass": 123,
     "warn": 0,
     "fail": 0,
     "overall": "PASS"
@@ -341,6 +341,20 @@
     },
     {
       "category": "API 라우트",
+      "name": "POST /api/nan-work-unlock",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "POST /api/nan-work-ship",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
       "name": "POST /api/auth-session",
       "status": "PASS",
       "detail": "라우트 존재",
@@ -398,6 +412,20 @@
     {
       "category": "API 라우트",
       "name": "GET /api/terminal-schedule",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "GET /api/nan-work-alerts",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "GET /api/nan-work-arrival-reminders",
       "status": "PASS",
       "detail": "라우트 존재",
       "severity": "info"
@@ -749,7 +777,7 @@
       "category": "보안·인증",
       "name": "firestore.rules 크기",
       "status": "PASS",
-      "detail": "30KB",
+      "detail": "32KB",
       "severity": "info"
     },
     {
