@@ -974,6 +974,7 @@ function renderTodayVisitorBadgeValue(count, updatedAt) {
     latestTodayVisitorCount = safeCount;
     if (updatedAt) latestVisitorUpdatedAt = updatedAt;
     if (els.count) els.count.innerText = safeCount.toLocaleString();
+    saveVisitorBadgeCache("today", safeCount);
     if (els.totalCount && latestTotalVisitorCount !== null && latestTotalVisitorCount < safeCount) {
         els.totalCount.innerText = safeCount.toLocaleString();
     }
@@ -989,14 +990,54 @@ function renderTotalVisitorBadgeValue(totalCount, updatedAt) {
     latestTotalVisitorCount = safeTotal;
     if (updatedAt) latestVisitorUpdatedAt = updatedAt;
     if (els.totalCount) els.totalCount.innerText = safeTotal.toLocaleString();
+    saveVisitorBadgeCache("total", safeTotal);
     els.badge.classList.remove("is-loading", "is-error");
     updateVisitorBadgeTooltipAndAria();
+}
+
+// ⚡ 빠른 표시: 마지막으로 본 숫자를 저장해 두었다가 페이지 로드 즉시 표시합니다.
+const VISITOR_BADGE_CACHE_KEY = "hakport_visitor_badge_cache_v1";
+function saveVisitorBadgeCache(kind, value) {
+    try {
+        const cache = JSON.parse(localStorage.getItem(VISITOR_BADGE_CACHE_KEY) || "{}") || {};
+        if (kind === "today") { cache.today = value; cache.dateKey = getVisitorDateKey(); }
+        else cache.total = value;
+        localStorage.setItem(VISITOR_BADGE_CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {}
+}
+let visitorBadgeEarlyBooted = false;
+function bootVisitorBadgeEarly() {
+    if (visitorBadgeEarlyBooted) return;
+    if (window.__HAKPORT_LEGACY_CUTOVER__ === true) return;
+    const els = getTodayVisitorBadgeEls();
+    if (!els) return;
+    visitorBadgeEarlyBooted = true;
+    try {
+        const cache = JSON.parse(localStorage.getItem(VISITOR_BADGE_CACHE_KEY) || "{}") || {};
+        const sameDay = cache.dateKey === getVisitorDateKey();
+        if (Number.isFinite(Number(cache.total)) && cache.total !== null && latestTotalVisitorCount === null) {
+            latestTotalVisitorCount = Number(cache.total);
+            if (els.totalCount) els.totalCount.innerText = Number(cache.total).toLocaleString();
+        }
+        if (sameDay && Number.isFinite(Number(cache.today)) && cache.today !== null && latestTodayVisitorCount === null) {
+            latestTodayVisitorCount = Number(cache.today);
+            if (els.count) els.count.innerText = Number(cache.today).toLocaleString();
+        }
+    } catch (e) {}
+    // 실시간 리스너(인증 이후 연결)를 기다리지 않고 서버 요약을 병렬로 먼저 조회
+    void fallbackLoadVisitorBadgeFromServer();
+}
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootVisitorBadgeEarly, { once: true });
+} else {
+    setTimeout(bootVisitorBadgeEarly, 0);
 }
 
 async function fallbackLoadVisitorBadgeFromServer() {
     try {
         const resp = await fetchPortApiJson("/api/analytics-summary");
         if (resp && resp.status === 200 && resp.data && resp.data.ok && resp.data.summary) {
+            if (todayVisitorBadgeUnsub && latestVisitorUpdatedAt) return; // 실시간 값이 이미 도착함
             renderTotalVisitorBadgeValue(resp.data.summary.totalVisitors, null);
             renderTodayVisitorBadgeValue(resp.data.summary.todayVisitors, null);
         }
