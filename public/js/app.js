@@ -887,7 +887,7 @@ function trackVisitorSession() {
             transaction.set(totalRef, totalPayload, { merge: true });
             transaction.set(dailyRef, dailyPayload, { merge: true });
         });
-    }).then(async () => {
+    })().then(async () => {
         if (canStoreSession) sessionStorage.setItem(sessionKey, dateKey);
         try {
             if (isNewDailyUnique) localStorage.setItem(uniqueDailyKey, dateKey);
