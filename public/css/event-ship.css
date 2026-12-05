@@ -1,0 +1,227 @@
+/* ══════════════ 🚢 누적 방문 10,000회 이벤트 홍보선 (2026-12-05) ══════════════
+   public/js/event-ship.js 가 만드는 플로팅 컨테이너선.
+   - 위치는 JS 가 transform 으로만 옮깁니다(레이아웃 재계산 없음).
+   - 굴뚝 연기(3개 puff)는 CSS 애니메이션으로 피어오릅니다.
+   - 명찰은 배 옆에 줄로 매달린 리본이며 살짝 흔들립니다.
+   - 모달·긴급 공지가 떠 있으면 JS 가 .is-paused 를 붙여 흐리게 감춥니다.
+   - prefers-reduced-motion: 움직임 없이 제자리에 표시(.is-static). */
+.event-ship {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-visitor-badge);
+    display: block;
+    box-sizing: border-box;
+    width: 92px;
+    height: 64px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    filter: drop-shadow(0 4px 6px rgba(10, 27, 63, 0.28));
+    transition: opacity var(--dur-200) ease, filter var(--dur-200) ease;
+    will-change: transform;
+}
+.event-ship:hover { filter: drop-shadow(0 6px 10px rgba(10, 27, 63, 0.34)); }
+.event-ship:focus-visible { outline: none; filter: drop-shadow(0 0 0 3px rgba(37, 99, 235, 0.45)) drop-shadow(0 4px 6px rgba(10, 27, 63, 0.28)); }
+.event-ship.is-paused { opacity: 0; pointer-events: none; }
+
+/* 배 전체(선체 + 연기 + 명찰) 묶음 — 지나가는 동안 살짝 흔들려 물결 위에 뜬 느낌을 줍니다. */
+.event-ship-hull {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    animation: event-ship-bob 3.6s ease-in-out infinite;
+}
+.event-ship-art { display: block; width: 100%; height: auto; }
+
+/* 굴뚝 연기 — 굴뚝 위치(뷰박스 90,10 기준)에 맞춰 배치합니다. */
+.event-ship-smoke {
+    position: absolute;
+    top: 3%;
+    left: 73%;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+}
+.event-ship-smoke-puff {
+    position: absolute;
+    bottom: 0;
+    left: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-circle);
+    background: var(--n-350);
+    opacity: 0;
+    animation: event-ship-smoke-rise 2.6s ease-out infinite;
+}
+.event-ship-smoke-puff-2 { left: 1px; animation-delay: 0.85s; }
+.event-ship-smoke-puff-3 { left: 7px; animation-delay: 1.7s; }
+
+/* 이벤트 명찰 — 줄에 매달린 리본. dead-reckoning: 배 오른쪽 아래로 살짝 기울입니다. */
+.event-ship-badge {
+    position: absolute;
+    top: 46%;
+    left: 84%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    transform-origin: top left;
+    animation: event-ship-badge-swing 4.2s ease-in-out infinite;
+    pointer-events: none;
+}
+.event-ship-badge-string {
+    display: block;
+    width: 2px;
+    height: 7px;
+    margin-left: 6px;
+    background: var(--n-350);
+    border-radius: var(--radius-pill);
+}
+.event-ship-badge-label {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(135deg, var(--orange-500), var(--orange-700));
+    border: 1.5px solid var(--n-000);
+    color: var(--n-000);
+    font-size: var(--fs-4);
+    font-weight: var(--fw-black);
+    line-height: var(--lh-3);
+    letter-spacing: -0.2px;
+    white-space: nowrap;
+    box-shadow: var(--shadow-elev-2);
+}
+
+/* ── 클릭하면 뜨는 이벤트 말풍선 ── */
+.event-ship-bubble {
+    position: fixed;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: min(310px, calc(100vw - var(--sp-24)));
+    padding: var(--sp-12);
+    border: 2px solid var(--orange-300);
+    border-radius: var(--radius-xl);
+    background: var(--card-bg);
+    color: var(--text-main);
+    box-shadow: var(--shadow-elev-4);
+    z-index: var(--z-visitor-badge);
+    animation: event-ship-bubble-in var(--dur-200) ease-out;
+}
+.event-ship-bubble[hidden] { display: none; }
+.event-ship-bubble-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.event-ship-bubble-eyebrow {
+    font-size: var(--fs-4);
+    font-weight: var(--fw-extrabold);
+    color: var(--orange-700);
+    letter-spacing: -0.2px;
+}
+.event-ship-bubble-close {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-circle);
+    background: var(--card-bg);
+    color: var(--text-sub);
+    font-size: var(--fs-7);
+    font-weight: var(--fw-black);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.event-ship-bubble-close:hover { background: var(--orange-50); color: var(--orange-800); }
+.event-ship-bubble-close:focus-visible,
+.event-ship-bubble-cta:focus-visible,
+.event-ship-bubble-dismiss:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); }
+.event-ship-bubble-title {
+    margin-top: var(--sp-6);
+    font-size: var(--fs-10);
+    font-weight: var(--fw-black);
+    color: var(--primary);
+    line-height: var(--lh-6);
+    word-break: keep-all;
+}
+.event-ship-bubble-body {
+    margin: var(--sp-6) 0 0;
+    font-size: var(--fs-7);
+    font-weight: var(--fw-semibold);
+    line-height: var(--lh-6);
+    color: var(--text-main);
+    word-break: keep-all;
+}
+.event-ship-bubble-note {
+    margin: var(--sp-4) 0 0;
+    font-size: var(--fs-4);
+    line-height: var(--lh-5);
+    color: var(--text-muted);
+    word-break: keep-all;
+}
+.event-ship-bubble-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); margin-top: var(--sp-10); }
+.event-ship-bubble-cta {
+    flex: 1 1 auto;
+    min-height: 36px;
+    padding: var(--sp-7) var(--sp-10);
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, var(--orange-500), var(--orange-700));
+    color: var(--n-000);
+    font-size: var(--fs-6);
+    font-weight: var(--fw-black);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.event-ship-bubble-cta:active { transform: scale(0.98); }
+.event-ship-bubble-dismiss {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: var(--sp-7) var(--sp-8);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card-bg);
+    color: var(--text-sub);
+    font-size: var(--fs-4);
+    font-weight: var(--fw-bold);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.event-ship-bubble-dismiss:hover { background: var(--n-100); color: var(--text-main); }
+
+@keyframes event-ship-bob {
+    0%, 100% { transform: translateY(0) rotate(-0.6deg); }
+    50% { transform: translateY(-3px) rotate(0.6deg); }
+}
+@keyframes event-ship-badge-swing {
+    0%, 100% { transform: rotate(-4deg); }
+    50% { transform: rotate(4deg); }
+}
+@keyframes event-ship-smoke-rise {
+    0% { transform: translate(0, 0) scale(0.6); opacity: 0.85; }
+    100% { transform: translate(-7px, -20px) scale(1.5); opacity: 0; }
+}
+/* 말풍선 위치는 JS 가 transform 으로 지정하므로, 등장은 opacity 로만 합니다. */
+@keyframes event-ship-bubble-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (max-width: 520px) {
+    .event-ship { width: 78px; height: 54px; }
+    .event-ship-badge { left: 80%; }
+    .event-ship-badge-label { font-size: var(--fs-3); padding: 1px 5px; }
+    .event-ship-bubble { width: min(290px, calc(100vw - var(--sp-16))); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .event-ship,
+    .event-ship-hull,
+    .event-ship-smoke-puff,
+    .event-ship-badge,
+    .event-ship-bubble { animation: none !important; }
+    .event-ship-smoke { display: none; }
+}

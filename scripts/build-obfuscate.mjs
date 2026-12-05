@@ -190,7 +190,8 @@ const JS_LOAD_ORDER = [
   'js/domain-migration.js',
   'js/overlay-guard.js',
   'js/rain-float.js',
-  'js/nan-work-alert.js'
+  'js/nan-work-alert.js',
+  'js/event-ship.js'
 ];
 
 /**

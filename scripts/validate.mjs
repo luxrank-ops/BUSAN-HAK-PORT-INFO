@@ -17,7 +17,8 @@ const appJsFiles = [
   'public/js/domain-migration.js',
   'public/js/overlay-guard.js',
   'public/js/rain-float.js',
-  'public/js/nan-work-alert.js'
+  'public/js/nan-work-alert.js',
+  'public/js/event-ship.js'
 ];
 
 const requiredFiles = [
