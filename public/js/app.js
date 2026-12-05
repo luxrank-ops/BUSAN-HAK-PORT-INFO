@@ -609,7 +609,10 @@ async function verifyAdmin(forcePrompt = false) {
     await ensureAnonymousAuth();
     if (!forcePrompt && isAdminSessionVerified && hasServerBackedAdminAccess()) return true;
 
-    const inputPw = await promptAdminPasswordInline("관리자 비밀번호(또는 관리자 이메일:비밀번호)를 입력하세요:");
+    const adminPwMessage = "관리자 비밀번호(또는 관리자 이메일:비밀번호)를 입력하세요:";
+    const inputPw = (typeof promptAdminPasswordInline === "function" && typeof document !== "undefined" && typeof document.createElement === "function" && document.body)
+        ? await promptAdminPasswordInline(adminPwMessage)
+        : prompt(adminPwMessage);
     if (!inputPw) return false;
     const raw = inputPw.trim();
 
