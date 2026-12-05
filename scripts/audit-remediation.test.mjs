@@ -513,7 +513,8 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-03: 출항시간이 지난 선박 일정 변경 알림을 알림 센터에서 숨기고 서버에서 삭제(notifications.js · server.ts)해 2027.119.
   // 2026-12-05: 누적 방문 10,000회 이벤트 홍보선(public/js/event-ship.js + public/css/event-ship.css)을 추가해 2027.120.
   // 2026-12-05: 이벤트 배 명찰을 '🏷️ 이벤트 누적 방문 10000 회'로 바꾸고 반짝임·광택을 넣고, 항해 중 선미 축포를 추가해 2027.121.
-  assert.equal(APP_ASSET_VERSION, '2027.121');
+  // 2026-12-05: 이벤트 배 표시를 누적 방문 수 기준으로 바꿔(10,000 달성까지 계속 표시 · 달성 시 축포와 함께 퇴장) 2027.122.
+  assert.equal(APP_ASSET_VERSION, '2027.122');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });

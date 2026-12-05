@@ -9,9 +9,11 @@
  *  1) 배가 화면 안쪽 항로를 돈다 — 모든 경로 지점이 화면 안(여백 포함)에 있고 2곳 이상
  *  2) 배를 누르면 이벤트 말풍선이 열리고 다시 누르면 닫힌다
  *  3) 말풍선의 '공지사항에서 자세히 보기'가 공지사항 카드(#notice-card)를 펼친다
- *  4) '오늘 하루 그만 보기'는 KST 날짜 키로 저장하고 배를 화면에서 내린다(당일 미표시)
- *  5) 굴뚝 연기 puff · 이벤트 명찰이 그림에 포함되어 있다
- *  6) 배선 — index.html 로드 · 서비스워커 프리캐시 · 빌드/검증 목록 · 앱 자산 버전
+ *  4) '이번 화면에서 숨기기'는 영구 저장 없이 이번 화면에서만 감춘다(새로고침하면 다시 표시)
+ *  5) 굴뚝 연기 puff · 이벤트 명찰(반짝임) · 축포가 그림에 포함되어 있다
+ *  6) 🎯 2026-12-05 운영자 요청: 누적 10,000회 달성 전에는 새로고침·재방문해도 계속 표시하고,
+ *     달성하면 마지막 축포와 함께 내려가 이후 다시 뜨지 않는다(누적 방문 수 기준)
+ *  7) 배선 — index.html 로드 · 서비스워커 프리캐시 · 빌드/검증 목록 · 앱 자산 버전
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -203,7 +205,7 @@ test('배를 누르면 이벤트 말풍선이 열리고 다시 누르면 닫힌�
     assert.equal(env.api.isOpen(), false);
 });
 
-test('말풍선 버튼은 공지사항 카드를 펼치고, 오늘 하루 그만 보기는 배를 내린다', () => {
+test('말풍선 버튼은 공지사항 카드를 펼치고, 숨기기는 영구 저장 없이 이번 화면에서만 감춘다', () => {
     const env = makeEnv();
     const ship = env.api.mount();
     const bubble = find(env.body, 'event-ship-bubble');
@@ -217,17 +219,70 @@ test('말풍선 버튼은 공지사항 카드를 펼치고, 오늘 하루 그만
     ship.dispatch('click');
     dismiss.dispatch('click');
     assert.equal(env.api.isOpen(), false, '말풍선은 닫힙니다');
-    assert.ok(!env.body.children.includes(ship), '배는 화면에서 내려가야 합니다');
-    const key = env.api.DISMISS_PREFIX + env.api.kstTodayKey();
-    assert.equal(env.storageData[key], '1', '당일 숨김 키가 저장되어야 합니다');
+    assert.ok(!env.body.children.includes(ship), '배는 화면에서 내려갑니다');
+    const persisted = Object.keys(env.storageData).filter((key) => /dismissed|goal-reached/.test(key));
+    assert.deepEqual(persisted, [], '숨기기는 아무것도 저장하지 않습니다(새로고침하면 다시 표시)');
 });
 
-test('오늘 하루 그만 보기를 누른 날은 배가 다시 뜨지 않는다', () => {
-    const first = makeEnv();
-    first.api.dismissToday();
+test('숨긴 뒤 새로고침해도 10,000회 달성 전이면 배가 다시 나타난다', () => {
+    const first = makeEnv({ visitorTotal: 9420 });
+    assert.ok(first.api.mount(), '처음에는 표시');
+    first.api.hideForNow();
     const storage = { ...first.storageData };
-    const again = makeEnv({ storage });
-    assert.equal(again.api.mount(), null, '같은 KST 날짜에는 마운트하지 않습니다');
+    const again = makeEnv({ storage, visitorTotal: 9420 });
+    assert.ok(again.api.mount(), '새로고침(재마운트)해도 목표 전에는 다시 표시되어야 합니다');
+});
+
+test('누적 10,000회에 도달하면 마지막 축포와 함께 배가 내려가고 다시 뜨지 않는다', () => {
+    const env = makeEnv({ visitorTotal: 9998 });
+    const ship = env.api.mount();
+    const layer = find(ship, 'event-ship-burst');
+    assert.ok(ship, '목표 전에는 표시');
+
+    assert.equal(env.api.applyVisitorTotal(9999), false, '목표 전에는 퇴장하지 않습니다');
+    assert.ok(env.body.children.includes(ship), '배는 계속 떠 있습니다');
+
+    assert.equal(env.api.applyVisitorTotal(10000), true, '목표 도달을 감지합니다');
+    assert.ok(layer.children.length > 0, '마지막 축포를 쏩니다');
+    assert.ok(ship.classList.contains('is-goal'), '퇴장 연출 클래스가 붙습니다');
+    assert.equal(env.storageData[env.api.GOAL_KEY + env.api.GOAL_COUNT], '1', '달성 상태를 기기에 저장합니다');
+
+    const exit = env.timers.filter((t) => t.ms === 2400);
+    assert.ok(exit.length >= 1, '퇴장 타이머가 예약됩니다');
+    exit[exit.length - 1].fn();
+    assert.ok(!env.body.children.includes(ship), '배가 화면에서 사라집니다');
+
+    const again = makeEnv({ storage: { ...env.storageData } });
+    assert.equal(again.api.mount(), null, '달성 후에는 새로고침해도 표시하지 않습니다');
+});
+
+test('앱이 방문 집계로 알려 준 누적 수도 목표 판단에 쓰인다', () => {
+    const env = makeEnv();
+    env.api.mount();
+    env.api.applyVisitorTotal(9999);
+    assert.equal(env.api.goalReachedBefore(), false, '아직 달성 전');
+    env.api.observeVisitorCount({ detail: 10000 });
+    assert.equal(env.api.goalReachedBefore(), true, '커스텀 이벤트로 받은 총합으로도 달성 처리');
+});
+
+test('누적 방문 수를 읽지 못하면 배를 지우지 않는다(조용한 실패)', async () => {
+    const env = makeEnv({ visitorTotal: null });
+    const ship = env.api.mount();
+    const total = await env.api.refreshGoalState();
+    assert.equal(total, null, '읽기 실패는 null');
+    assert.ok(env.body.children.includes(ship), '읽기 실패 시 배는 그대로 유지됩니다');
+});
+
+test('말풍선에 목표까지의 진행률이 표시된다', () => {
+    const env = makeEnv({ visitorTotal: 9500 });
+    env.api.mount();
+    env.api.applyVisitorTotal(9500);
+    env.api.showBubble();
+    const label = find(env.body, 'event-ship-bubble-progress-label');
+    assert.ok(label, '진행률 문구 노드');
+    assert.match(label.textContent, /9,500/, '현재 누적 수');
+    assert.match(label.textContent, /10,000/, '목표 수');
+    assert.match(label.textContent, /95%/, '진행률');
 });
 
 test('움직임 최소화 설정이면 제자리에 표시하고 애니메이션 프레임을 잡지 않는다', () => {

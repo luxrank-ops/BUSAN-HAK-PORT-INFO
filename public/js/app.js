@@ -709,6 +709,22 @@ let cachedStatsModalData = { totalDoc: {}, todayDoc: {}, currentBlockMode: "tota
 /** 앱 접속 시 서버 비콘(/api/visitor-beacon)로 IP·위치 기록을 남깁니다.
    서버가 요청 소스 IP(req.ip) 기반으로 IP 조회 서비에서 국가/도시를 조회해
    Firestore visitor_ip_logs 에 저장하며, 운영 통계(PC 접속 위치)에 사용됩니다. */
+/** 마지막으로 확인한 누적 방문자 수 — 이벤트 배(event-ship.js)가 목표(10,000) 도달 여부를 판단할 때 씁니다. */
+let lastKnownVisitorTotal = null;
+/** 이벤트 배가 읽어 갈 수 있도록 전역에 노출합니다(없으면 배가 Firestore 에서 직접 읽습니다). */
+function getHakportVisitorTotal() { return lastKnownVisitorTotal; }
+try { if (typeof window !== "undefined") window.getHakportVisitorTotal = getHakportVisitorTotal; } catch (e) {}
+/** 새 방문이 집계되면 이벤트 배에 총합을 알려 줍니다(10,000 도달 시 즉시 퇴장 연출). */
+function broadcastHakportVisitorTotal(total) {
+    const value = Number(total);
+    if (!Number.isFinite(value)) return;
+    lastKnownVisitorTotal = value;
+    try {
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+            window.dispatchEvent(new CustomEvent("hakport:visitor-count", { detail: value }));
+        }
+    } catch (e) {}
+}
 let visitorBeaconSentKey = "";
 let visitorBeaconInFlight = false;
 async function sendVisitorBeacon() {
@@ -813,11 +829,17 @@ function trackVisitorSession() {
             transaction.set(totalRef, totalPayload, { merge: true });
             transaction.set(dailyRef, dailyPayload, { merge: true });
         });
-    })().then(() => {
+    }).then(async () => {
         if (canStoreSession) sessionStorage.setItem(sessionKey, dateKey);
         try {
             if (isNewDailyUnique) localStorage.setItem(uniqueDailyKey, dateKey);
             if (isNewEverUnique) localStorage.setItem(uniqueEverKey, "1");
+        } catch (e) {}
+        // 새 방문이 집계된 뒤의 누적 수를 한 번 읽어 이벤트 배(10,000 목표)에 알려 줍니다.
+        try {
+            const snapshot = await totalRef.get();
+            const total = snapshot && snapshot.exists ? Number((snapshot.data() || {}).count) : NaN;
+            if (Number.isFinite(total)) broadcastHakportVisitorTotal(total);
         } catch (e) {}
     }).catch(error => {
         if (canStoreSession) sessionStorage.removeItem(sessionKey);
@@ -929,6 +951,10 @@ function startTotalVisitorBadgeListener() {
     if (typeof db === "undefined" || !db) return;
     try {
         totalVisitorBadgeUnsub = db.collection("visitor_stats").doc("total").onSnapshot(snapshot => {
+            try {
+                const liveTotal = snapshot && snapshot.exists ? Number((snapshot.data() || {}).count) : NaN;
+                if (Number.isFinite(liveTotal)) broadcastHakportVisitorTotal(liveTotal);
+            } catch (e) {}
             totalVisitorBadgeRetry = 0;
             const data = snapshot.exists ? (snapshot.data() || {}) : {};
             renderTotalVisitorBadgeValue(data.count, data.updatedAt);

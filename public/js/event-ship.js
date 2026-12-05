@@ -7,7 +7,13 @@
    - 앱 화면 여기저기를 떠다니는 작은 컨테이너선(플로팅)을 띄웁니다.
    - 배에는 이벤트 명찰("🎉 누적 10,000")이 달려 있고, 굴뚝에서는 연기가 피어오릅니다.
    - 배를 누르면 간단한 이벤트 안내 말풍선이 뜨고, 버튼을 누르면 공지사항 카드를 엽니다.
-   - '오늘 하루 그만 보기'를 누르면 KST 날짜 기준 당일은 다시 뜨지 않습니다(다음 날 다시 표시).
+   - 2026-12-05 운영자 요청: "누적 방문 10,000회 달성까지는 사라지지 않고, 새로고침·재방문해도 계속 보이게.
+     10,000회 달성 후에는 사라지게."
+     · 표시 여부를 '누적 방문자 수(visitor_stats/total)'로 판단합니다.
+       - 누적 < 10,000 : 항상 표시(새로고침·재방문·다음 날 모두 다시 나타남 · '하루 숨기기' 없음)
+       - 누적 ≥ 10,000 : 달성! 🎆 마지막 축포를 쏘고 화면에서 내려가며, 이후 다시 뜨지 않습니다(기기 저장).
+     · 6시간마다 다시 확인하되, 그 사이에도 앱의 방문자 수 갱신(trackVisitorSession)이
+       총합을 넘겨 주면 즉시 축포와 함께 퇴장합니다. 읽기 실패 시에는 배를 그대로 유지합니다(조용한 실패).
    - 동작 방식
      · 위치는 CSS transform 으로만 옮깁니다(레이아웃 재계산 없음 · 저사양 기기 배려).
      · 항로(waypoint)를 천천히 오가며, 도착 지점마다 잠깐 멈춰 내용을 볼 시간을 줍니다.
@@ -29,7 +35,10 @@
         body: '평소 운영자만 쓸 수 있는 🔐 시크릿 기능을 일정 기간 열어 드립니다.',
         note: '신청은 필요 없습니다. 10,000번째 접속이 확인되면 운영자가 직접 안내드립니다.',
         cta: '📢 공지사항에서 자세히 보기',
-        dismiss: '오늘 하루 그만 보기',
+        dismiss: '이번 화면에서 숨기기',
+        progressEmpty: '누적 방문 확인 중…',
+        progressUnknown: '누적 방문 확인 중… (10,000회 달성 시 자동 종료)',
+        progressAria: '이벤트 목표 달성 진행률',
         close: '이벤트 배 닫기',
         badge: '🏷️ 이벤트 누적 방문 10000 회',
         badgeSparkle: '✦',
@@ -38,13 +47,20 @@
     };
 
     /* ── 설정 ───────────────────────────────────────────────────────────── */
-    var DISMISS_PREFIX = 'hakport:event-ship-dismissed:'; // 이모티학(emotime:)과 충돌 방지 prefix
     var BUBBLE_SEEN_KEY = 'hakport:event-ship-hinted';    // 첫 방문에 말풍선을 살짝 보여 주기 위한 키
     var SPEED_PX_PER_SEC = 74;      // 순항 속도
     var WAYPOINT_STOP_MS = 2100;    // 항로 지점마다 잠깐 정박
     var OVERLAY_POLL_MS = 1200;     // 모달 겹침 확인 주기
     var HINT_SHOW_MS = 4200;        // 첫 방문 힌트 말풍선 유지 시간
     var NOTICE_CARD_ID = 'notice-card';
+    /* 🎯 목표 누적 방문 수 — 이 숫자에 도달하면 배가 마지막 축포를 쏘고 사라집니다. */
+    var GOAL_COUNT = 10000;
+    /* 기기 저장 키 — 목표 달성 뒤에는 새로고침해도 배가 다시 뜨지 않습니다. */
+    var GOAL_KEY = 'hakport:event-ship-goal-reached:';
+    /* 누적 방문자 수를 다시 읽는 간격(6시간) — 목표 전에는 계속 표시합니다. */
+    var COUNT_REFRESH_MS = 6 * 60 * 60 * 1000;
+    /* 새 방문이 집계되면 앱이 총합을 알려 줍니다(window.HakportEventShip.observeVisitorCount). */
+    var VISITOR_EVENT = 'hakport:visitor-count';
     /* 화면 비율 기준 항로 — 상단 헤더/배지, 하단 내비게이션을 피해 지나갑니다. */
     var ROUTE_RATIO = [
         { x: 0.14, y: 0.16 },
@@ -78,6 +94,10 @@
     var hintTimer = 0;
     var size = { width: 92, height: 64 };
     var lastViewport = { w: 0, h: 0 };
+    var lastVisitorTotal = null;   // 마지막으로 읽은 누적 방문자 수
+    var goalCelebrated = false;    // 10,000 달성 연출을 이미 했는지
+    var goalTimer = 0;             // 누적 방문자 수 재확인 타이머
+    var countListenerBound = false; // 방문 집계 훅·커스텀 이벤트 구독 여부
 
     function now() {
         return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -101,14 +121,111 @@
         }
     }
 
-    function dismissedToday() {
+    /** 목표(10,000) 달성 후에는 이 기기에서 배를 다시 띄우지 않습니다(새로고침·재방문 포함). */
+    function goalReachedBefore() {
         var s = storage();
         if (!s) return false;
         try {
-            return s.getItem(DISMISS_PREFIX + kstTodayKey()) === '1';
+            return s.getItem(GOAL_KEY + GOAL_COUNT) === '1';
         } catch (e) {
             return false;
         }
+    }
+
+    function rememberGoalReached() {
+        var s = storage();
+        if (!s) return;
+        try {
+            s.setItem(GOAL_KEY + GOAL_COUNT, '1');
+        } catch (e) { /* 저장 실패해도 이번 화면에서는 내립니다 */ }
+    }
+
+    /**
+     * 누적 방문자 수 읽기 — 1순위 앱의 Firestore(db), 2순위 /api/visitor-stats.
+     * 읽지 못하면 null 을 돌려주고, 호출부는 '상태 유지'로 처리합니다(배가 갑자기 사라지지 않게).
+     */
+    function readVisitorTotal() {
+        if (typeof window.getHakportVisitorTotal === 'function') {
+            try {
+                var local = Number(window.getHakportVisitorTotal());
+                if (Number.isFinite(local) && local > 0) return Promise.resolve(local);
+            } catch (e) { /* 아래 온라인 조회로 */ }
+        }
+        // app.js 의 전역 db 는 top-level const 라 window 프로퍼티가 아닙니다 — 식별자로 직접 확인합니다.
+        var viaDb = (function () {
+            try {
+                if (typeof db === 'undefined' || !db || typeof db.collection !== 'function') return null;
+                return db.collection('visitor_stats').doc('total').get().then(function (snap) {
+                    var data = snap && typeof snap.exists === 'boolean' && snap.exists && snap.data ? snap.data() : null;
+                    var count = data ? Number(data.count) : NaN;
+                    return Number.isFinite(count) ? count : null;
+                });
+            } catch (e) {
+                return null;
+            }
+        })();
+        if (viaDb) return viaDb.catch(function () { return null; });
+        if (typeof window.fetch !== 'function') return Promise.resolve(null);
+        return window.fetch('/api/visitor-stats', { headers: { Accept: 'application/json' } })
+            .then(function (resp) { return resp && resp.ok ? resp.json() : null; })
+            .then(function (body) {
+                var count = body ? Number(body.total || body.count || (body.totalVisitor && body.totalVisitor.count)) : NaN;
+                return Number.isFinite(count) ? count : null;
+            })
+            .catch(function () { return null; });
+    }
+
+    /** 목표 달성 처리 — 마지막 축포를 쏘고, 안내 뒤에 배를 내리며, 이 기기에서 다시 띄우지 않습니다. */
+    function celebrateGoal() {
+        if (goalCelebrated) return;
+        goalCelebrated = true;
+        rememberGoalReached();
+        if (root) {
+            // 마지막 불꽃놀이(움직임 최소화 설정에서는 건너뜀)
+            fireBurst();
+            for (var i = 0; i < 3; i += 1) {
+                window.setTimeout(function () { if (root) fireBurst(); }, 260 + i * 300);
+            }
+            root.classList.add('is-goal');
+            if (bubbleOpen) hideBubble();
+        }
+        if (typeof window.showToast === 'function') {
+            window.showToast('🎉 누적 방문 10,000회 달성! 참여해 주셔서 감사합니다.');
+        }
+        window.setTimeout(function () {
+            if (!destroyed) unmount();
+        }, 2400);
+    }
+
+    /** 방문자 총합 하나를 받아 표시/퇴장을 판단합니다. */
+    function applyVisitorTotal(total) {
+        var count = Number(total);
+        if (!Number.isFinite(count) || count < 0) return false;
+        lastVisitorTotal = count;
+        if (count >= GOAL_COUNT) {
+            celebrateGoal();
+            return true;
+        }
+        // 아직 목표 전 — 도달할 때까지 배는 계속 떠 있습니다.
+        if (goalCelebrated) {
+            goalCelebrated = false; // (통계가 초기화된 예외 상황) 다시 표시
+        }
+        return false;
+    }
+
+    /** 앱이 새 방문을 집계한 뒤 호출할 수 있는 공개 훅(선택). */
+    function observeVisitorCount(eventOrTotal) {
+        var detail = eventOrTotal && typeof eventOrTotal === 'object' && 'detail' in eventOrTotal ? eventOrTotal.detail : eventOrTotal;
+        applyVisitorTotal(detail);
+    }
+
+    function refreshGoalState() {
+        return readVisitorTotal().then(function (total) {
+            if (destroyed) return null;
+            if (total === null) return null;      // 읽기 실패 → 지금 상태 유지(배를 지우지 않음)
+            applyVisitorTotal(total);
+            return total;
+        });
     }
 
     function reduceMotion() {
@@ -218,6 +335,8 @@
     var burstIndex = 0;
     var burstLayerNode = null;
     var badgeNode = null;
+    var progressLabel = null;      // 말풍선 진행률 문구
+    var progressBarFill = null;    // 말풍선 진행률 막대
 
     function burstLayer() {
         return burstLayerNode;
@@ -288,13 +407,21 @@
         close.setAttribute('aria-label', COPY.close);
         close.addEventListener('click', function (event) {
             if (event && event.stopPropagation) event.stopPropagation();
-            hideBubble();
+            hideBubble(); // ✕ 는 말풍선만 닫습니다(배는 계속 항해).
         });
         head.appendChild(close);
 
         var title = el('div', 'event-ship-bubble-title', COPY.title);
         var body = el('p', 'event-ship-bubble-body', COPY.body);
         var note = el('p', 'event-ship-bubble-note', COPY.note);
+        var progress = el('div', 'event-ship-bubble-progress');
+        progress.setAttribute('aria-hidden', 'true');
+        progressLabel = el('span', 'event-ship-bubble-progress-label', COPY.progressEmpty);
+        progressBarFill = el('span', 'event-ship-bubble-progress-fill');
+        var progressTrack = el('span', 'event-ship-bubble-progress-track');
+        progressTrack.appendChild(progressBarFill);
+        progress.appendChild(progressLabel);
+        progress.appendChild(progressTrack);
 
         var actions = el('div', 'event-ship-bubble-actions');
         var cta = el('button', 'event-ship-bubble-cta', COPY.cta);
@@ -307,7 +434,7 @@
         dismiss.type = 'button';
         dismiss.addEventListener('click', function (event) {
             if (event && event.stopPropagation) event.stopPropagation();
-            dismissToday();
+            hideForNow();
         });
         actions.appendChild(cta);
         actions.appendChild(dismiss);
@@ -316,6 +443,7 @@
         card.appendChild(title);
         card.appendChild(body);
         card.appendChild(note);
+        card.appendChild(progress);
         card.appendChild(actions);
         return card;
     }
@@ -382,6 +510,7 @@
 
     function showBubble() {
         if (!bubble || bubbleOpen) return;
+        updateProgress();
         bubbleOpen = true;
         bubble.hidden = false;
         bubble.classList.add('is-open');
@@ -425,14 +554,31 @@
         }
     }
 
-    function dismissToday() {
-        var s = storage();
-        if (s) {
-            try {
-                s.setItem(DISMISS_PREFIX + kstTodayKey(), '1');
-            } catch (e) { /* 저장 실패해도 이번 화면에서는 닫습니다 */ }
-        }
+    /**
+     * '숨기기' — 이번 화면에서만 잠시 감춥니다(10,000회 달성 전에는 영구 숨김 없음).
+     * 새로고침·재방문하면 다시 나타납니다.
+     */
+    function hideForNow() {
+        hideBubble();
         unmount();
+        if (typeof window.showToast === 'function') {
+            window.showToast('🚢 이벤트 배를 잠시 숨겼습니다. 새로고침하면 다시 나타납니다.');
+        }
+    }
+
+    /** 진행률(누적/목표) 표시 갱신 */
+    function updateProgress() {
+        if (!progressLabel) return;
+        if (lastVisitorTotal === null) {
+            progressLabel.textContent = COPY.progressUnknown;
+            if (progressBarFill && progressBarFill.style.setProperty) progressBarFill.style.setProperty('--pct', '4%');
+            return;
+        }
+        var pct = Math.max(2, Math.min(100, Math.round((lastVisitorTotal / GOAL_COUNT) * 100)));
+        progressLabel.textContent = '누적 ' + lastVisitorTotal.toLocaleString() + '회 / 목표 ' + GOAL_COUNT.toLocaleString() + '회 · ' + pct + '%';
+        if (progressBarFill && progressBarFill.style.setProperty) {
+            progressBarFill.style.setProperty('--pct', pct + '%');
+        }
     }
 
     function setHidden(hidden) {
@@ -546,9 +692,9 @@
     /* ── 마운트 / 해제 ──────────────────────────────────────────────────── */
     function mount() {
         if (mounted) return root;      // 이미 떠 있으면 같은 배를 돌려줍니다(중복 마운트 방지)
-        if (destroyed) return null;    // 오늘 하루 그만 보기 등으로 내려간 뒤에는 다시 만들지 않습니다
+        if (destroyed) return null;    // 이번 화면에서 숨긴 뒤에는 다시 만들지 않습니다
         if (typeof document === 'undefined' || !document.body) return null;
-        if (dismissedToday()) return null;
+        if (goalReachedBefore()) return null; // 🎯 10,000회 달성 후에는 표시하지 않습니다
 
         root = el('div', 'event-ship');
         root.setAttribute('role', 'button');
@@ -649,12 +795,46 @@
         root = null;
         badgeNode = null;
         burstLayerNode = null;
+        progressLabel = null;
+        progressBarFill = null;
         mounted = false;
         travel = null;
     }
 
+    /** 앱이 방문을 집계할 때마다 총합을 알려 주도록 훅을 겁니다(없으면 조용히 넘어감). */
+    function bindVisitorHooks() {
+        if (countListenerBound) return;
+        countListenerBound = true;
+        try {
+            document.addEventListener(VISITOR_EVENT, function (event) {
+                observeVisitorCount(event);
+            });
+        } catch (e) { /* 커스텀 이벤트 미지원 환경 */ }
+    }
+
+    /**
+     * 🎯 표시 정책 — '누적 10,000회 달성까지는 계속 보이고, 달성하면 사라진다'
+     *  1) 이미 달성한 기기 → 아무것도 띄우지 않음
+     *  2) 총합을 읽어 목표 전이면 즉시 표시(새로고침·재방문해도 다시 표시)
+     *  3) 목표에 도달하면 마지막 축포와 함께 퇴장
+     *  4) 6시간마다 다시 확인하고, 방문 집계 훅이 오면 즉시 반영
+     */
     function boot() {
+        if (goalReachedBefore()) return; // 달성 후에는 새로고침해도 다시 뜨지 않습니다
+        bindVisitorHooks();
+        // 목표 전에는 네트워크 응답을 기다리지 않고 바로 띄웁니다(현장에서 바로 보이도록).
         mount();
+        refreshGoalState();
+        if (!goalTimer) {
+            goalTimer = window.setInterval(function () {
+                if (destroyed || goalCelebrated) return;
+                refreshGoalState().then(function (total) {
+                    if (total === null) return;
+                    if (!mounted) mount();   // 이전에 숨겼더라도 목표 전이면 다시 표시
+                    updateProgress();
+                });
+            }, COUNT_REFRESH_MS);
+        }
     }
 
     if (typeof window !== 'undefined') {
@@ -662,15 +842,21 @@
             COPY: COPY,
             ROUTE_RATIO: ROUTE_RATIO,
             MOBILE_ROUTE_RATIO: MOBILE_ROUTE_RATIO,
-            DISMISS_PREFIX: DISMISS_PREFIX,
             NOTICE_CARD_ID: NOTICE_CARD_ID,
+            GOAL_COUNT: GOAL_COUNT,
+            GOAL_KEY: GOAL_KEY,
+            VISITOR_EVENT: VISITOR_EVENT,
             mount: mount,
             unmount: unmount,
             showBubble: showBubble,
             hideBubble: hideBubble,
             toggleBubble: toggleBubble,
             openNotice: openNotice,
-            dismissToday: dismissToday,
+            hideForNow: hideForNow,
+            observeVisitorCount: observeVisitorCount,
+            refreshGoalState: refreshGoalState,
+            goalReachedBefore: goalReachedBefore,
+            applyVisitorTotal: applyVisitorTotal,
             fireBurst: fireBurst,
             burstCopy: { colors: BURST_COLORS, pieces: BURST_PIECES, intervalMs: BURST_INTERVAL_MS },
             isOpen: function () { return bubbleOpen; },

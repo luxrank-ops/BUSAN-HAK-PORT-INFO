@@ -256,6 +256,46 @@
 }
 .event-ship-bubble-dismiss:hover { background: var(--n-100); color: var(--text-main); }
 
+/* 목표(10,000회)까지의 진행률 — 배를 누르면 지금 몇 회인지 바로 보입니다. */
+.event-ship-bubble-progress { margin-top: var(--sp-8); }
+.event-ship-bubble-progress-label {
+    display: block;
+    font-size: var(--fs-4);
+    font-weight: var(--fw-extrabold);
+    color: var(--orange-700);
+    line-height: var(--lh-4);
+}
+.event-ship-bubble-progress-track {
+    display: block;
+    margin-top: var(--sp-4);
+    height: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--n-100);
+    overflow: hidden;
+}
+.event-ship-bubble-progress-fill {
+    display: block;
+    height: 100%;
+    width: var(--pct, 4%);
+    border-radius: var(--radius-pill);
+    background: linear-gradient(90deg, var(--yellow-400), var(--orange-500), var(--orange-700));
+    transition: width var(--dur-300) ease;
+}
+
+/* 🎯 목표 달성 순간 — 마지막 축포와 함께 배가 하늘로 떠나며 사라집니다. */
+.event-ship.is-goal { animation: event-ship-goal-out 2.2s ease-in forwards; pointer-events: none; }
+@keyframes event-ship-goal-out {
+    0% { opacity: 1; filter: drop-shadow(0 4px 6px rgba(10, 27, 63, 0.28)); }
+    35% { opacity: 1; }
+    100% { opacity: 0; filter: drop-shadow(0 0 22px rgba(250, 204, 21, 0.9)); }
+}
+.event-ship.is-goal .event-ship-hull { animation: event-ship-goal-sail 2.2s ease-in forwards; }
+@keyframes event-ship-goal-sail {
+    0% { transform: translateY(0) rotate(-0.6deg); }
+    40% { transform: translateY(-6px) scale(1.06); }
+    100% { transform: translate(18px, -46px) scale(0.72) rotate(6deg); }
+}
+
 @keyframes event-ship-bob {
     0%, 100% { transform: translateY(0) rotate(-0.6deg); }
     50% { transform: translateY(-3px) rotate(0.6deg); }
@@ -304,6 +344,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .event-ship.is-goal,
+    .event-ship.is-goal .event-ship-hull { animation-duration: 0.3s !important; }
     .event-ship,
     .event-ship-hull,
     .event-ship-smoke-puff,
