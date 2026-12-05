@@ -31,7 +31,8 @@
         cta: '📢 공지사항에서 자세히 보기',
         dismiss: '오늘 하루 그만 보기',
         close: '이벤트 배 닫기',
-        badge: '🎉 누적 10,000',
+        badge: '🏷️ 이벤트 누적 방문 10000 회',
+        badgeSparkle: '✦',
         shipLabel: 'EVENT',
         hint: '🚢 배를 눌러 보세요'
     };
@@ -190,13 +191,87 @@
         return box;
     }
 
-    /** 이벤트 명찰 — 배 옆에 줄로 매달린 리본 모양 */
+    /**
+     * 이벤트 명찰 — 배 옆에 줄로 매달린 리본 모양.
+     * 시인성을 위해 밝은 노랑·주황 그라데이션 + 반짝임(✦) + 좌우로 흐르는 광택을 함께 씁니다.
+     */
     function buildBadge() {
         var badge = el('span', 'event-ship-badge');
         badge.setAttribute('aria-hidden', 'true');
         badge.appendChild(el('span', 'event-ship-badge-string'));
-        badge.appendChild(el('span', 'event-ship-badge-label', COPY.badge));
+        var label = el('span', 'event-ship-badge-label');
+        label.appendChild(el('span', 'event-ship-badge-sparkle event-ship-badge-sparkle-a', COPY.badgeSparkle));
+        label.appendChild(el('span', 'event-ship-badge-text', COPY.badge));
+        label.appendChild(el('span', 'event-ship-badge-sparkle event-ship-badge-sparkle-b', COPY.badgeSparkle));
+        badge.appendChild(label);
         return badge;
+    }
+
+    /* ── 🎆 축포 ────────────────────────────────────────────────────────────
+       배가 지나갈 때 선미 쪽에서 불꽃이 터집니다. 매 프레임 DOM 을 만들지 않고,
+       '터질 때'만 조각을 붙였다가 애니메이션이 끝나면 회수합니다(저사양 기기 배려).
+       조각 위치는 CSS 변수(--fx, --fy)로 넘겨 transform 으로만 움직입니다. */
+    var BURST_COLORS = ['#f97316', '#facc15', '#ef4444', '#38bdf8', '#22c55e', '#e879f9'];
+    var BURST_PIECES = 10;
+    var BURST_INTERVAL_MS = 2600;
+    var lastBurstAt = 0;
+    var burstIndex = 0;
+    var burstLayerNode = null;
+    var badgeNode = null;
+
+    function burstLayer() {
+        return burstLayerNode;
+    }
+
+    /**
+     * 명찰은 배 위에 매달려 있어 배 크기보다 넓고 위로 솟습니다.
+     * 마운트 후 실제 크기를 재어, 화면 끝에서 잘리지 않도록 여백(padX·padTop)을 잡습니다.
+     */
+    function badgeMetrics() {
+        if (!badgeNode) return { width: 0, height: 0 };
+        return { width: badgeNode.offsetWidth || 0, height: badgeNode.offsetHeight || 0 };
+    }
+
+    function safePadding() {
+        var m = badgeMetrics();
+        var padX = Math.max(4, Math.ceil(Math.max(0, m.width - size.width) / 2) + 4);
+        var padTop = Math.max(4, m.height + 2);
+        return { x: padX, top: padTop };
+    }
+
+    /** 한 번의 축포 — 선미(왼쪽 아래)에서 사방으로 색종이·불꽃 조각이 날아갑니다. */
+    function fireBurst() {
+        if (!root || reduceMotion()) return null;
+        var layer = burstLayer();
+        if (!layer) return null;
+        var burst = el('span', 'event-ship-burst-burst');
+        var pieceCount = BURST_PIECES;
+        for (var i = 0; i < pieceCount; i += 1) {
+            var angle = (Math.PI * 2 * i) / pieceCount + (burstIndex % 3) * 0.22;
+            var distance = 26 + (i % 3) * 8;
+            var dx = Math.cos(angle) * distance * 0.85;
+            var dy = Math.sin(angle) * distance * 0.55 - 16; // 살짝 위로 솟았다가 떨어지도록
+            var piece = el('span', 'event-ship-burst-piece');
+            piece.style.setProperty('--fx', dx.toFixed(1) + 'px');
+            piece.style.setProperty('--fy', dy.toFixed(1) + 'px');
+            piece.style.background = BURST_COLORS[(i + burstIndex) % BURST_COLORS.length];
+            piece.style.animationDelay = (i % 4) * 40 + 'ms';
+            burst.appendChild(piece);
+        }
+        // '펑' 하고 번지는 빛무리
+        burst.appendChild(el('span', 'event-ship-burst-flash'));
+        layer.appendChild(burst);
+        burstIndex += 1;
+        window.setTimeout(function () {
+            if (burst.parentNode) burst.parentNode.removeChild(burst);
+        }, 1100);
+        return burst;
+    }
+
+    function buildBurstLayer() {
+        var layer = el('span', 'event-ship-burst');
+        layer.setAttribute('aria-hidden', 'true');
+        return layer;
     }
 
     function buildBubble() {
@@ -256,12 +331,13 @@
     function buildRoute() {
         var vp = viewport();
         var ratios = vp.w < 520 ? MOBILE_ROUTE_RATIO : ROUTE_RATIO;
-        var usableW = vp.w - size.width - 12;
-        var usableH = vp.h - size.height - 12;
+        var pad = safePadding();
+        var usableW = Math.max(0, vp.w - size.width - pad.x * 2 - 12);
+        var usableH = Math.max(0, vp.h - size.height - pad.top - 12);
         route = ratios.map(function (point) {
             return {
-                x: Math.round(6 + usableW * point.x),
-                y: Math.round(6 + usableH * point.y)
+                x: Math.round(pad.x + usableW * point.x),
+                y: Math.round(pad.top + usableH * point.y)
             };
         });
         routeIndex = 0;
@@ -269,9 +345,10 @@
 
     function clampToViewport(point) {
         var vp = viewport();
+        var pad = safePadding();
         return {
-            x: Math.max(4, Math.min(point.x, vp.w - size.width - 4)),
-            y: Math.max(4, Math.min(point.y, vp.h - size.height - 8))
+            x: Math.max(pad.x, Math.min(point.x, vp.w - size.width - pad.x)),
+            y: Math.max(pad.top, Math.min(point.y, vp.h - size.height - 8))
         };
     }
 
@@ -406,6 +483,12 @@
             return;
         }
 
+        // 항해 중 일정 간격으로 축포를 쏩니다(정박 중에는 쏘지 않아 화면이 조용합니다).
+        if (frameAt - lastBurstAt >= BURST_INTERVAL_MS) {
+            lastBurstAt = frameAt;
+            if (travel) fireBurst();
+        }
+
         if (!travel) {
             if (frameAt < stopUntil) return;
             var target = route[(routeIndex + 1) % route.length];
@@ -477,8 +560,11 @@
         hull.setAttribute('aria-hidden', 'true');
         hull.appendChild(buildSmoke());
         hull.appendChild(buildShipSvg());
+        burstLayerNode = buildBurstLayer();
+        hull.appendChild(burstLayerNode);
         root.appendChild(hull);
-        root.appendChild(buildBadge());
+        badgeNode = buildBadge();
+        root.appendChild(badgeNode);
 
         bubble = buildBubble();
         document.body.appendChild(root);   // 배를 먼저 붙이고
@@ -502,6 +588,7 @@
         destroyed = false;
         size.width = root.offsetWidth || size.width;
         size.height = root.offsetHeight || size.height;
+        size.badge = badgeMetrics().height; // 명찰 실제 높이(위쪽 여백 계산용)
         lastViewport = viewport();
         buildRoute();
         pos.x = route[0].x;
@@ -560,6 +647,8 @@
         if (root && root.parentNode) root.parentNode.removeChild(root);
         bubble = null;
         root = null;
+        badgeNode = null;
+        burstLayerNode = null;
         mounted = false;
         travel = null;
     }
@@ -582,6 +671,8 @@
             toggleBubble: toggleBubble,
             openNotice: openNotice,
             dismissToday: dismissToday,
+            fireBurst: fireBurst,
+            burstCopy: { colors: BURST_COLORS, pieces: BURST_PIECES, intervalMs: BURST_INTERVAL_MS },
             isOpen: function () { return bubbleOpen; },
             position: function () { return { x: pos.x, y: pos.y }; },
             route: function () { return route.map(function (p) { return { x: p.x, y: p.y }; }); },

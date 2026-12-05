@@ -61,39 +61,103 @@
 .event-ship-smoke-puff-2 { left: 1px; animation-delay: 0.85s; }
 .event-ship-smoke-puff-3 { left: 7px; animation-delay: 1.7s; }
 
-/* 이벤트 명찰 — 줄에 매달린 리본. dead-reckoning: 배 오른쪽 아래로 살짝 기울입니다. */
+/* 이벤트 명찰 — 줄에 매달린 리본. 배 오른쪽 위로 살짝 기울어 흔들립니다.
+   시인성: 밝은 노랑→주황 그라데이션 + 흰 테두리 + 반짝임(✦) + 좌우로 흐르는 광택 + 은은한 발광. */
 .event-ship-badge {
     position: absolute;
-    top: 46%;
-    left: 84%;
+    left: 50%;
+    bottom: calc(100% - 4px);
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    transform-origin: top left;
-    animation: event-ship-badge-swing 4.2s ease-in-out infinite;
+    align-items: center;
     pointer-events: none;
+    z-index: var(--z-content);
 }
 .event-ship-badge-string {
     display: block;
     width: 2px;
-    height: 7px;
-    margin-left: 6px;
+    height: 6px;
     background: var(--n-350);
     border-radius: var(--radius-pill);
 }
 .event-ship-badge-label {
-    display: inline-block;
-    padding: 2px 7px;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 9px;
     border-radius: var(--radius-pill);
-    background: linear-gradient(135deg, var(--orange-500), var(--orange-700));
-    border: 1.5px solid var(--n-000);
+    background: linear-gradient(135deg, var(--yellow-400) 0%, var(--orange-400) 45%, var(--orange-600) 100%);
+    border: 2px solid var(--n-000);
     color: var(--n-000);
-    font-size: var(--fs-4);
+    font-size: var(--fs-5);
     font-weight: var(--fw-black);
-    line-height: var(--lh-3);
+    line-height: var(--lh-4);
     letter-spacing: -0.2px;
     white-space: nowrap;
-    box-shadow: var(--shadow-elev-2);
+    text-shadow: 0 1px 2px rgba(10, 27, 63, 0.55);
+    box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.35), 0 3px 10px rgba(10, 27, 63, 0.32);
+    transform-origin: top center;
+    animation: event-ship-badge-swing 3.8s ease-in-out infinite,
+               event-ship-badge-glow 1.6s ease-in-out infinite;
+}
+/* 광택 — 명찰 위를 주기적으로 훑고 지나갑니다. */
+.event-ship-badge-label::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-content);
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 0 35%, rgba(255, 255, 255, 0.92) 48%, transparent 62% 100%);
+    transform: translateX(-140%);
+    animation: event-ship-badge-shine 2.4s ease-in-out infinite;
+}
+.event-ship-badge-text { position: relative; z-index: 1; }
+.event-ship-badge-sparkle {
+    position: relative;
+    z-index: 1;
+    color: var(--n-000);
+    font-size: var(--fs-6);
+    line-height: var(--lh-1);
+    text-shadow: 0 0 5px var(--yellow-300);
+    animation: event-ship-badge-twinkle 1.1s ease-in-out infinite;
+}
+.event-ship-badge-sparkle-b { animation-delay: 0.55s; font-size: var(--fs-4); }
+
+/* ── 🎆 축포 — 선미에서 색종이·불꽃 조각이 터집니다 ── */
+.event-ship-burst {
+    position: absolute;
+    left: 6%;
+    top: 58%;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+    z-index: var(--z-content);
+}
+.event-ship-burst-burst { position: absolute; inset: 0; display: block; }
+.event-ship-burst-flash {
+    position: absolute;
+    left: -9px;
+    top: -9px;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-circle);
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(253, 224, 71, 0.75) 45%, rgba(249, 115, 22, 0) 72%);
+    animation: event-ship-burst-flash 0.55s ease-out forwards;
+}
+.event-ship-burst-piece {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 5px;
+    height: 5px;
+    border-radius: 1px;
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6);
+    animation: event-ship-burst-fly 0.95s cubic-bezier(0.22, 0.85, 0.35, 1) forwards;
 }
 
 /* ── 클릭하면 뜨는 이벤트 말풍선 ── */
@@ -197,8 +261,29 @@
     50% { transform: translateY(-3px) rotate(0.6deg); }
 }
 @keyframes event-ship-badge-swing {
-    0%, 100% { transform: rotate(-4deg); }
-    50% { transform: rotate(4deg); }
+    0%, 100% { transform: rotate(-2.2deg); }
+    50% { transform: rotate(2.2deg); }
+}
+@keyframes event-ship-badge-glow {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.3), 0 3px 10px rgba(10, 27, 63, 0.3); }
+    50% { box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.55), 0 0 16px rgba(249, 115, 22, 0.85), 0 3px 10px rgba(10, 27, 63, 0.3); }
+}
+@keyframes event-ship-badge-shine {
+    0%, 30% { transform: translateX(-140%); }
+    62%, 100% { transform: translateX(140%); }
+}
+@keyframes event-ship-badge-twinkle {
+    0%, 100% { opacity: 0.5; transform: scale(0.72) rotate(-12deg); }
+    50% { opacity: 1; transform: scale(1.2) rotate(12deg); }
+}
+@keyframes event-ship-burst-fly {
+    0% { opacity: 1; transform: translate(0, 0) scale(0.7) rotate(0deg); }
+    55% { opacity: 1; }
+    100% { opacity: 0; transform: translate(var(--fx), var(--fy)) scale(1) rotate(200deg); }
+}
+@keyframes event-ship-burst-flash {
+    0% { opacity: 0.95; transform: scale(0.4); }
+    100% { opacity: 0; transform: scale(1.9); }
 }
 @keyframes event-ship-smoke-rise {
     0% { transform: translate(0, 0) scale(0.6); opacity: 0.85; }
@@ -212,8 +297,9 @@
 
 @media (max-width: 520px) {
     .event-ship { width: 78px; height: 54px; }
-    .event-ship-badge { left: 80%; }
-    .event-ship-badge-label { font-size: var(--fs-3); padding: 1px 5px; }
+    .event-ship-badge { bottom: calc(100% - 2px); }
+    .event-ship-badge-label { font-size: var(--fs-4); padding: 2px 7px; border-width: 1.5px; }
+    .event-ship-badge-sparkle { font-size: var(--fs-4); }
     .event-ship-bubble { width: min(290px, calc(100vw - var(--sp-16))); }
 }
 
@@ -222,6 +308,14 @@
     .event-ship-hull,
     .event-ship-smoke-puff,
     .event-ship-badge,
-    .event-ship-bubble { animation: none !important; }
+    .event-ship-badge-label,
+    .event-ship-badge-sparkle,
+    .event-ship-bubble,
+    .event-ship-burst-piece,
+    .event-ship-burst-flash { animation: none !important; }
     .event-ship-smoke { display: none; }
+    .event-ship-burst { display: none; }
+    /* 움직임을 줄여도 명찰은 또렷하게(광택·반짝임만 끔) */
+    .event-ship-badge-label { box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.55), 0 3px 10px rgba(10, 27, 63, 0.3); }
+    .event-ship-badge-label::after { display: none; }
 }

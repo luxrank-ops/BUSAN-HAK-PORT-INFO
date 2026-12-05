@@ -43,7 +43,12 @@ function makeEl(tag) {
         parentNode: null,
         offsetWidth: 92,
         offsetHeight: 64,
-        style: {},
+        style: {
+            // 브라우저와 같은 CSS 변수 설정 API (축포 조각이 --fx/--fy 를 씁니다)
+            props: {},
+            setProperty(key, value) { this.props[key] = String(value); },
+            getPropertyValue(key) { return this.props[key] || ''; }
+        },
         // SVG 는 읽기 전용 className 이라 setAttribute('class') 로 지정합니다(브라우저와 동일 규칙).
         get svgClass() { return node.attrs.class || ''; },
         classList: {
@@ -166,7 +171,13 @@ test('컨테이너선 그림에 굴뚝 연기와 이벤트 명찰이 붙어 있�
     assert.ok(find(ship, 'event-ship-smoke-puff'), '연기 puff 가 있어야 합니다');
     const badge = find(ship, 'event-ship-badge');
     assert.ok(badge, '이벤트 명찰이 있어야 합니다');
-    assert.match(badge.children.map((c) => c.textContent).join(' '), /10,000/, '명찰에 10,000 문구');
+    const badgeText = find(badge, 'event-ship-badge-text');
+    assert.ok(badgeText, '명찰 문구 노드가 있어야 합니다');
+    assert.equal(badgeText.textContent, '🏷️ 이벤트 누적 방문 10000 회', '명찰 문구(운영자 지정)');
+    assert.equal(find(badge, 'event-ship-badge-sparkle') !== null, true, '반짝임(✦) 요소');
+    assert.match(css, /@keyframes event-ship-badge-shine/, '명찰 광택 애니메이션');
+    assert.match(css, /@keyframes event-ship-badge-glow/, '명찰 발광(시인성) 애니메이션');
+    assert.match(css, /@keyframes event-ship-badge-twinkle/, '명찰 반짝임 애니메이션');
     assert.match(css, /@keyframes event-ship-smoke-rise/, '연기가 피어오르는 애니메이션이 필요합니다');
     assert.match(css, /@keyframes event-ship-badge-swing/, '명찰이 흔들리는 애니메이션이 필요합니다');
     assert.match(css, /prefers-reduced-motion: reduce/, '움직임 최소화 설정을 존중해야 합니다');
@@ -224,6 +235,41 @@ test('움직임 최소화 설정이면 제자리에 표시하고 애니메이션
     const ship = env.api.mount();
     assert.ok(ship.classList.contains('is-static'), '정지 상태 클래스를 붙입니다');
     assert.match(ship.style.transform || '', /translate3d\(/, '제자리 좌표는 지정되어야 합니다');
+});
+
+test('배가 돌아다니며 축포를 쏜다 — 선미에서 조각이 터지고 잠시 뒤 회수된다', async () => {
+    const env = makeEnv();
+    const ship = env.api.mount();
+    const layer = find(ship, 'event-ship-burst');
+    assert.ok(layer, '축포 레이어가 배에 붙어 있어야 합니다');
+    assert.equal(env.api.burstCopy.pieces >= 8, true, '한 번에 여러 조각이 터져야 합니다');
+
+    // 항해 중 프레임을 흘려보내면 일정 간격으로 축포가 발사됩니다.
+    let fired = null;
+    for (let t = 0; t <= 12000; t += 500) {
+        env.frame(t);
+        if (layer.children.length > 0) { fired = t; break; }
+    }
+    assert.ok(fired !== null, '항해 중 축포가 발사되어야 합니다');
+    const burst = layer.children[0];
+    assert.ok(burst.children.length > 5, '축포 조각 + 빛무리가 생성됩니다');
+    assert.ok(find(burst, 'event-ship-burst-piece'), '색종이·불꽃 조각');
+    assert.ok(find(burst, 'event-ship-burst-flash'), '펑 하고 번지는 빛무리');
+    assert.match(css, /@keyframes event-ship-burst-fly/, '조각이 날아가는 애니메이션');
+
+    // 회수 타이머는 window.setTimeout(가짜 시계)으로 예약됩니다 — 1.1초 예약이 걸려 있어야 합니다.
+    const cleanup = env.timers.filter((t) => t.ms === 1100);
+    assert.ok(cleanup.length >= 1, '축포 DOM 회수 타이머(1.1초)가 예약됩니다');
+    cleanup[cleanup.length - 1].fn();
+    assert.equal(layer.children.length, 0, '축포 DOM 은 회수되어야 합니다');
+});
+
+test('움직임 최소화 설정에서는 축포를 쏘지 않는다', () => {
+    const env = makeEnv({ reduceMotion: true });
+    const ship = env.api.mount();
+    assert.equal(env.api.fireBurst(), null, '축포를 만들지 않습니다');
+    const layer = find(ship, 'event-ship-burst');
+    assert.equal(layer.children.length, 0);
 });
 
 test('배선: index.html 로드 · 프리캐시 · 빌드/검증 목록 · 자산 버전', () => {

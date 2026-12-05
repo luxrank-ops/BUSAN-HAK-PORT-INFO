@@ -512,7 +512,8 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-02: 난작업 모선 등록·해제를 비밀번호 인증(NAN_WORK_REGISTER_PIN · /api/nan-work-unlock · /api/nan-work-ship · ships 규칙)으로 잠가 2027.118.
   // 2026-12-03: 출항시간이 지난 선박 일정 변경 알림을 알림 센터에서 숨기고 서버에서 삭제(notifications.js · server.ts)해 2027.119.
   // 2026-12-05: 누적 방문 10,000회 이벤트 홍보선(public/js/event-ship.js + public/css/event-ship.css)을 추가해 2027.120.
-  assert.equal(APP_ASSET_VERSION, '2027.120');
+  // 2026-12-05: 이벤트 배 명찰을 '🏷️ 이벤트 누적 방문 10000 회'로 바꾸고 반짝임·광택을 넣고, 항해 중 선미 축포를 추가해 2027.121.
+  assert.equal(APP_ASSET_VERSION, '2027.121');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });
