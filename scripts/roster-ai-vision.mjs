@@ -25,7 +25,12 @@ export const ROSTER_AI_VISION_RETRY_DELAYS_MS = [800, 2500];
  * 2026-11-17 실측: 3.8-flash·3.7-flash·3.5-flash는 503이 이어졌고, 3.5-flash-lite와
  * 3-flash-preview는 같은 요청에 200(9.4~42초)으로 응답했습니다.
  */
-export const ROSTER_AI_VISION_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'];
+// 2026-12-06: 정확도가 낮은 flash-lite 를 마지막으로 미룹니다(3-flash-preview 우선).
+export const ROSTER_AI_VISION_FALLBACK_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
+/** 빽빽한 표의 칸 구분 정확도를 위해 짧은 사고(thinking)를 켭니다(2026-12-06, 0 → 1024). */
+export const ROSTER_AI_VISION_DEFAULT_THINKING_BUDGET = 1024;
+/** 알려진 작업자 이름 후보로 교정할 최소 자모 유사도 */
+export const ROSTER_AI_NAME_CORRECTION_MIN_SIMILARITY = 0.8;
 /** AI 판독 실패(키 없음·권한 없음·타임아웃)를 같은 인스턴스에서 다시 시도하지 않는 시간 */
 export const ROSTER_AI_VISION_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 /** 일시 오류(5xx UNAVAILABLE)만 났을 때의 짧은 쿨다운 — 폭주는 몇 분이면 풀립니다. */
@@ -46,11 +51,12 @@ export const ROSTER_AI_VISION_RESPONSE_SCHEMA = {
           vesselName: { type: 'STRING', description: '선박명 영문 대문자 (예: ERASMUS FUTURE)' },
           time: { type: 'STRING', description: '24시간제 HH:MM (예: 22:00). 읽지 못하면 빈 문자열' },
           company: { type: 'STRING', description: '회사명 (예: 우진, KML, 웨스턴)' },
+          workerCount: { type: 'INTEGER', description: '이 블록에서 이름이 적힌 칸의 개수(빈 칸 제외)' },
           workers: { type: 'ARRAY', items: { type: 'STRING' }, description: '작업자 이름만. 이름 뒤 숫자는 붙여 쓴다' },
           notes: { type: 'ARRAY', items: { type: 'STRING' }, description: '원문자·형광펜 메모 등 이름이 아닌 표시' }
         },
-        required: ['date', 'vesselName', 'time', 'company', 'workers', 'notes'],
-        propertyOrdering: ['date', 'vesselName', 'time', 'company', 'workers', 'notes']
+        required: ['date', 'vesselName', 'time', 'company', 'workerCount', 'workers', 'notes'],
+        propertyOrdering: ['date', 'vesselName', 'time', 'company', 'workerCount', 'workers', 'notes']
       }
     },
     unreadable: { type: 'STRING', description: '읽지 못한 영역 설명(없으면 빈 문자열)' }
@@ -62,7 +68,13 @@ export const ROSTER_AI_VISION_RESPONSE_SCHEMA = {
 const WORK_NOTE_PATTERN = /(벌크|선적|벨트|추가|작업|상차|하차|하역|적재|양하|반입|반출|명단|변경|지원|휴무|보수|지원)/;
 const CIRCLED_MARK_PATTERN = /[\u2460-\u2473\u3251-\u325F]/g;
 
+export function sanitizeRosterKnownNames(value) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(',');
+  return dedupe(list.map((item) => normalizeRosterAiWorkerName(item)).filter(Boolean)).slice(0, 300);
+}
+
 export function buildRosterAiVisionInstruction(options = {}) {
+  const knownNames = sanitizeRosterKnownNames(options.knownNames);
   const referenceDate = /^\d{4}-\d{2}-\d{2}$/.test(String(options.defaultDate || ''))
     ? String(options.defaultDate)
     : '';
@@ -89,7 +101,11 @@ export function buildRosterAiVisionInstruction(options = {}) {
     '6. 빈 칸·빈 행은 vessels 에 넣지 않는다. 선박명이 없는 칸은 선박 블록이 아니다.',
     '7. 설명·주석 없이 JSON 하나만 출력한다.',
     `8. 스키마: {"vessels":[{"date":"11/17","vesselName":"ERASMUS FUTURE","time":"22:00","company":"우진","workers":["최정한","신경호"],"notes":["05:00추가"]}],"unreadable":""}`,
-    referenceDate ? `9. 기준 날짜(연도 판단용, 출력에는 쓰지 않음): ${referenceDate}` : ''
+    referenceDate ? `9. 기준 날짜(연도 판단용, 출력에는 쓰지 않음): ${referenceDate}` : '',
+    '10. workerCount 에는 이름이 적힌 칸의 수를 먼저 세어 쓰고, workers 의 개수가 그 수와 같도록 빠짐없이 읽는다.',
+    knownNames.length
+      ? `11. 아래는 이 항만에서 실제로 일하는 작업자 이름 목록이다. 글자가 흐리면 이 목록에서 가장 비슷한 이름으로 읽되, 목록에 없는 이름도 사진에 분명히 보이면 그대로 쓴다:\n${knownNames.join(', ')}`
+      : ''
   ].filter(Boolean).join('\n');
 }
 
@@ -118,7 +134,9 @@ export function buildRosterAiVisionRequestBody(options = {}) {
       maxOutputTokens: 8192,
       // 사고(thinking) 토큰은 응답 지연과 비용을 키웁니다. 0 이면 끄고, 모델이 0 을 거부하면
       // runRosterAiVisionRequest 가 thinkingConfig 없이 한 번 다시 호출합니다.
-      ...(Number.isFinite(thinkingBudget) ? { thinkingConfig: { thinkingBudget } } : {})
+      ...(Number.isFinite(thinkingBudget) ? { thinkingConfig: { thinkingBudget } } : {}),
+      // 작은 한글 글자를 놓치지 않도록 고해상도로 이미지를 읽게 합니다(거부되면 400 재시도 본문에서 뺍니다).
+      ...(options.mediaResolution ? { mediaResolution: options.mediaResolution } : {})
     }
   };
 }
@@ -278,6 +296,52 @@ function dedupe(list) {
   return output;
 }
 
+// ── 한글 자모 단위 이름 교정 ─────────────────────────────────────────────
+function toJamo(text) {
+  let out = '';
+  for (const ch of String(text)) {
+    const code = ch.charCodeAt(0) - 0xac00;
+    if (code < 0 || code > 11171) { out += ch; continue; }
+    out += String.fromCharCode(0x1100 + Math.floor(code / 588), 0x1161 + Math.floor((code % 588) / 28));
+    if (code % 28) out += String.fromCharCode(0x11a7 + (code % 28));
+  }
+  return out;
+}
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = row[0]; row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return row[b.length];
+}
+/**
+ * 알려진 이름 목록에 없는 판독 이름을 자모 유사도로 가장 가까운 실제 이름에 맞춥니다.
+ * 성(첫 글자)과 글자 수가 같고, 유일한 최상위 후보일 때만 바꿉니다. 이름 뒤 숫자는 판독값을 유지합니다.
+ */
+export function correctRosterWorkerName(name, knownNames = []) {
+  const m = String(name).match(/^([가-힣]+)(\d?)$/);
+  if (!m || !knownNames.length) return name;
+  const base = m[1];
+  const bases = dedupe(knownNames.map((item) => String(item).replace(/\d+$/, '')));
+  if (bases.includes(base)) return name;
+  const target = toJamo(base);
+  const ranked = bases
+    .filter((cand) => cand.length === base.length && cand[0] === base[0])
+    .map((cand) => {
+      const jamo = toJamo(cand);
+      return { cand, sim: 1 - editDistance(target, jamo) / Math.max(target.length, jamo.length, 1) };
+    })
+    .sort((a, b) => b.sim - a.sim);
+  if (!ranked.length || ranked[0].sim < ROSTER_AI_NAME_CORRECTION_MIN_SIMILARITY) return name;
+  if (ranked[1] && ranked[1].sim === ranked[0].sim) return name;
+  return ranked[0].cand + m[2];
+}
+
 /**
  * 모델이 돌려준 JSON(또는 vessels 배열)을 앱 검토표 행으로 바꿉니다.
  * 반환 rows 는 roster-engine.js 의 사진 검토 행과 같은 필드를 씁니다.
@@ -286,6 +350,9 @@ export function normalizeRosterAiVisionResult(payload, options = {}) {
   const vessels = Array.isArray(payload) ? payload : Array.isArray(payload?.vessels) ? payload.vessels : [];
   const rows = [];
   const notesWithoutVessel = [];
+  const knownNames = sanitizeRosterKnownNames(options.knownNames);
+  const corrections = [];
+  const countMismatches = [];
   vessels.forEach((item) => {
     if (!item || typeof item !== 'object') return;
     const vessel = normalizeRosterAiVesselName(item.vesselName ?? item.vessel ?? item.name ?? '');
@@ -299,6 +366,15 @@ export function normalizeRosterAiVisionResult(payload, options = {}) {
       // 선박명을 읽지 못한 칸의 이름은 엉뚱한 선박에 붙이지 않고 경고로 남깁니다.
       if (workerList.names.length) notesWithoutVessel.push(...workerList.names);
       return;
+    }
+    workerList.names = dedupe(workerList.names.map((name) => {
+      const fixed = correctRosterWorkerName(name, knownNames);
+      if (fixed !== name) corrections.push(`${name}→${fixed}`);
+      return fixed;
+    }));
+    const declared = Number(item.workerCount);
+    if (Number.isFinite(declared) && declared > 0 && declared !== workerList.names.length) {
+      countMismatches.push(`${vessel}(칸 ${declared}·이름 ${workerList.names.length})`);
     }
     const date = normalizeRosterAiDate(item.date ?? '', options);
     const time = normalizeRosterAiTime(item.time ?? '');
@@ -327,6 +403,8 @@ export function normalizeRosterAiVisionResult(payload, options = {}) {
   } else {
     warnings.push('🤖 예시 이미지(색 테두리 규칙)로 학습한 AI 비전이 읽은 1차 결과입니다. 적용 전에 원본 사진과 대조해 주세요.');
   }
+  if (corrections.length) warnings.push(`✏️ 명단 기준 이름 보정: ${corrections.slice(0, 12).join(', ')}${corrections.length > 12 ? ' 외' : ''}`);
+  if (countMismatches.length) warnings.push(`⚠️ 칸 수와 읽은 이름 수가 다른 블록: ${countMismatches.join(', ')} — 원본과 대조해 주세요.`);
   const missingDate = rows.filter((row) => !row.date).length;
   const missingTime = rows.filter((row) => !row.time).length;
   const missingCompany = rows.filter((row) => !row.company).length;
@@ -465,7 +543,8 @@ export async function runRosterAiVisionRequest(options = {}) {
     referenceBase64: options.referenceBase64,
     referenceMimeType: options.referenceMimeType,
     imageMimeType: options.imageMimeType,
-    thinkingBudget: options.thinkingBudget ?? env.ROSTER_AI_VISION_THINKING_BUDGET ?? 0
+    thinkingBudget: options.thinkingBudget ?? env.ROSTER_AI_VISION_THINKING_BUDGET ?? ROSTER_AI_VISION_DEFAULT_THINKING_BUDGET,
+    mediaResolution: String(env.ROSTER_AI_VISION_MEDIA_RESOLUTION ?? 'MEDIA_RESOLUTION_HIGH').trim() || null
   }));
   // 사고 토큰을 끈 요청을 모델이 거부하면(400) thinkingConfig 없이 한 번 더 시도합니다.
   const withoutThinking = JSON.stringify(buildRosterAiVisionRequestBody({

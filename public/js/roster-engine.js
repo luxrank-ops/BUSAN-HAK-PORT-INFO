@@ -185,6 +185,22 @@ function syncRosterPhotoSearchEntries() {
     return getPhotoRosterEntries();
 }
 
+/** AI 판독 힌트용 알려진 작업자 이름(시작용 명단 + 이 기기에서 저장한 명단) — 최대 250명 */
+function getRosterKnownNamesHeader() {
+    try {
+        const names = new Set();
+        [ROSTER_SEED_ASSIGNMENTS, getPhotoRosterEntries(), getRosterExtraEntries()].forEach((source) => {
+            (source || []).forEach((row) => (row?.workers || []).forEach((name) => {
+                const text = String(name || "").replace(/\s+/g, "");
+                if (/^[가-힣]{2,5}\d?$/.test(text)) names.add(text);
+            }));
+        });
+        return encodeURIComponent([...names].slice(0, 250).join(","));
+    } catch (error) {
+        return "";
+    }
+}
+
 function isBuiltinPhotoRosterSuppressed() {
     return rosterRuntime.photoModeEngaged || rosterRuntime.photoAssignments.length > 0;
 }
@@ -2946,6 +2962,7 @@ async function maybeRunRosterAiVisionFirst() {
         const activeDate = (() => {
             try { return String(getActiveWorkLogDate() || ""); } catch (error) { return ""; }
         })();
+        const knownNamesHeader = getRosterKnownNamesHeader();
         const post = (path) => fetchRosterApi(path, {
             method: "POST",
             headers: {
@@ -2954,7 +2971,8 @@ async function maybeRunRosterAiVisionFirst() {
                 "X-Roster-Ocr-Consent": "1",
                 // ai = AI 비전만 시도(실패하면 서버가 바로 빈 결과를 돌려주고 기기 판독으로 진행)
                 "X-Roster-Ocr-Mode": "ai",
-                ...(activeDate ? { "X-Roster-Ocr-Date": activeDate } : {})
+                ...(activeDate ? { "X-Roster-Ocr-Date": activeDate } : {}),
+                ...(knownNamesHeader ? { "X-Roster-Known-Names": knownNamesHeader } : {})
             },
             body: jpeg,
             cache: "no-store"

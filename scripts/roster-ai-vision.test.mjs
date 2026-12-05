@@ -271,8 +271,10 @@ test('모델이 사고 토큰 0 을 거부하면 thinkingConfig 없이 한 번 �
     });
     assert.equal(result.ok, true);
     assert.equal(bodies.length, 2);
-    assert.equal(bodies[0].generationConfig.thinkingConfig.thinkingBudget, 0);
+    assert.equal(bodies[0].generationConfig.thinkingConfig.thinkingBudget, 1024);
+    assert.equal(bodies[0].generationConfig.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
     assert.equal('thinkingConfig' in bodies[1].generationConfig, false);
+    assert.equal('mediaResolution' in bodies[1].generationConfig, false);
 });
 
 test('프로젝트 ID 를 인자로 받으면 Vertex URL 을 만들고, 없으면 시도하지 않는다', async () => {
@@ -412,7 +414,7 @@ test('수요 폭주(503)는 같은 모델에 짧게 다시 걸고, 성공하면 
     assert.equal(result.attempts.length, 0);
 });
 
-test('기본 모델이 503으로 막히면 폴백 모델(3.5-flash-lite)로 넘어가 판독한다', async () => {
+test('기본 모델이 503으로 막히면 폴백 모델(3-flash-preview)로 넘어가 판독한다', async () => {
     const urls = [];
     const result = await runRosterAiVisionRequest({
         imageBase64: 'VEFSR0VU',
@@ -429,8 +431,8 @@ test('기본 모델이 503으로 막히면 폴백 모델(3.5-flash-lite)로 넘�
     });
     assert.equal(result.ok, true);
     assert.equal(result.provider, 'gemini-api');
-    assert.equal(result.model, 'gemini-3.5-flash-lite');
-    assert.match(urls[urls.length - 1], /models\/gemini-3\.5-flash-lite:generateContent/);
+    assert.equal(result.model, 'gemini-3-flash-preview');
+    assert.match(urls[urls.length - 1], /models\/gemini-3-flash-preview:generateContent/);
     // 3.8-flash 는 5xx 라 한 번 더 걸어 본 뒤 폴백으로 넘어갑니다.
     assert.ok(urls.filter((url) => url.includes('gemini-3.8-flash')).length >= 2);
     // 성공 응답에는 attempts 를 싣지 않으므로(finish) 호출 순서로 확인합니다.
@@ -454,7 +456,7 @@ test('없어진 모델(404)은 다음 모델로 넘어간다 — 2.5-flash 는 �
     });
     assert.equal(result.ok, true);
     assert.equal(urls[0].includes('gemini-2.5-flash'), true);
-    assert.equal(urls[1].includes('gemini-3.5-flash-lite'), true);
+    assert.equal(urls[1].includes('gemini-3-flash-preview'), true);
 });
 
 test('모든 모델이 503이면 transient_unavailable 로 분류하고 90초만 쉽니다', async () => {
@@ -539,4 +541,16 @@ test('AI 시간 예산은 Vercel 함수 상한(60초) 안에서 여유를 남긴
     // 수동 재판독은 뒤이어 Google Cloud Vision 호출이 붙으므로 1차보다 넉넉하되 상한 안이어야 합니다.
     assert.ok(reread >= first, `재판독 예산이 1차보다 짧습니다: ${reread}ms`);
     assert.ok(maxDurationMs - reread >= 8000, `재판독 예산이 상한에 너무 가깝습니다: ${reread}ms / ${maxDurationMs}ms`);
+});
+
+test('알려진 명단으로 흐린 이름을 교정하고, 칸 수가 다르면 경고한다', async () => {
+    const { correctRosterWorkerName, normalizeRosterAiVisionResult } = await import('./roster-ai-vision.mjs');
+    const known = ['김유신1', '이춘학', '박상준'];
+    assert.equal(correctRosterWorkerName('김유산1', known), '김유신1');
+    assert.equal(correctRosterWorkerName('이춘확', known), '이춘학');
+    assert.equal(correctRosterWorkerName('홍길동', known), '홍길동');
+    const out = normalizeRosterAiVisionResult({ vessels: [{ date: '11/17', vesselName: 'ONE TRUST', time: '22:00', company: '우진', workerCount: 4, workers: ['이춘확', '박상준', '홍길동'], notes: [] }] }, { defaultDate: '2026-11-17', knownNames: known });
+    assert.deepEqual(out.entries[0].workers, ['이춘학', '박상준', '홍길동']);
+    assert.ok(out.warnings.some((w) => w.includes('이춘확→이춘학')));
+    assert.ok(out.warnings.some((w) => w.includes('칸 4')));
 });

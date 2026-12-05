@@ -3872,6 +3872,16 @@ function rosterAiFallbackReason(reason: string): string {
 }
 
 /** 클라이언트가 보낸 기준 날짜(근무일지 날짜) — MM/DD 연도 판단에만 씁니다. */
+/** 앱이 보낸 알려진 작업자 이름(쉼표 구분, URI 인코딩) — 판독 힌트·이름 교정에만 씁니다. */
+function readRosterOcrKnownNames(req: any): string[] {
+  try {
+    const raw = decodeURIComponent(String(req.get('X-Roster-Known-Names') || ''));
+    return raw.split(',').map((item) => item.trim()).filter((item) => /^[가-힣]{2,5}\d?$/.test(item)).slice(0, 300);
+  } catch {
+    return [];
+  }
+}
+
 function readRosterOcrDefaultDate(req: any): string {
   const raw = String(req.get('X-Roster-Ocr-Date') || '').trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
@@ -4006,6 +4016,7 @@ async function handleRosterCloudOcr(req: any, res: any) {
         referenceBase64: ROSTER_AI_VISION_REFERENCE_BASE64,
         referenceMimeType: ROSTER_AI_VISION_REFERENCE_MIME,
         defaultDate: readRosterOcrDefaultDate(req),
+        knownNames: readRosterOcrKnownNames(req),
         // 1차 판독(사진 선택 직후)은 45초까지 기다려 1차 성공률을 높입니다(실패하면 곧바로 기기 판독).
         totalBudgetMs: aiOnly ? ROSTER_AI_VISION_FIRST_PASS_BUDGET_MS : ROSTER_AI_VISION_REREAD_BUDGET_MS,
         env: process.env as Record<string, string | undefined>,
