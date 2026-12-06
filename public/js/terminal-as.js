@@ -1604,14 +1604,20 @@
             return;
         }
 
-        const authUser = await ensureAsAuth();
-        const uid = resolveCurrentUid(authUser);
+        // 인증이 늦거나 멈춰도 버튼이 먹통처럼 보이지 않도록 시간 제한을 둡니다(2026-12-06 좋아요 미반영 수정).
+        let uid = resolveCurrentUid();
         if (!uid) {
-            setStatus('❌ 인증을 확인하지 못해 좋아요를 반영할 수 없어요.', 'error');
+            setStatus('⏳ 좋아요 반영 중…', 'neutral');
+            const authUser = await withTimeout(ensureAsAuth(), AS_AUTH_TIMEOUT_MS, 'auth').catch(() => null);
+            uid = resolveCurrentUid(authUser);
+        }
+        if (!uid) {
+            setStatus('❌ 인증을 확인하지 못해 좋아요를 반영할 수 없어요. 새로고침 후 다시 눌러 주세요.', 'error');
             return;
         }
 
-        const prevLikes = normalizeLikedBy(entry.likedBy);
+        const latest = feedEntries.find(item => item.id === entry.id) || entry;
+        const prevLikes = normalizeLikedBy(latest.likedBy);
         const nextLiked = !isLikedByUid(prevLikes, uid);
         const nextMap = { ...prevLikes };
         if (nextLiked) nextMap[uid] = true;
@@ -1628,8 +1634,11 @@
             const patch = nextLiked
                 ? { [`likedBy.${uid}`]: true }
                 : { [`likedBy.${uid}`]: fieldDelete() };
-            await store.collection(COLLECTION).doc(entry.id).update(patch);
-        } catch (_) {
+            await withTimeout(store.collection(COLLECTION).doc(entry.id).update(patch), AS_DOC_WRITE_TIMEOUT_MS, 'write')
+                .catch(error => { if (!String(error && error.message || '').startsWith('timeout:')) throw error; });
+            setStatus('', 'neutral');
+        } catch (error) {
+            try { console.warn('터미널 A/S 좋아요 실패:', error); } catch (_) {}
             feedEntries = feedEntries.map(item => (
                 item.id === entry.id
                     ? { ...item, likedBy: prevLikes, likeCount: Object.keys(prevLikes).length }
@@ -1826,8 +1835,11 @@
             return;
         }
 
-        const authUser = await ensureAsAuth();
-        const uid = resolveCurrentUid(authUser);
+        let uid = resolveCurrentUid();
+        if (!uid) {
+            const authUser = await withTimeout(ensureAsAuth(), AS_AUTH_TIMEOUT_MS, 'auth').catch(() => null);
+            uid = resolveCurrentUid(authUser);
+        }
         if (!uid) {
             setStatus('❌ 인증을 확인하지 못해 댓글 좋아요를 반영할 수 없어요.', 'error');
             return;
