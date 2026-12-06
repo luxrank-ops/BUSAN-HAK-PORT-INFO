@@ -502,6 +502,22 @@
         return null;
     }
 
+    /** 무한 대기 방지 — 지정 시간 안에 끝나지 않으면 timeout 오류로 넘깁니다(2026-12-06 업로드 멈춤 수정). */
+    function withTimeout(promise, ms, label) {
+        const setT = typeof setTimeout === 'function' ? setTimeout : (global && global.setTimeout);
+        const clearT = typeof clearTimeout === 'function' ? clearTimeout : (global && global.clearTimeout);
+        if (typeof setT !== 'function') return Promise.resolve(promise);
+        let timer = null;
+        return Promise.race([
+            Promise.resolve(promise).finally(() => { if (timer && typeof clearT === 'function') clearT(timer); }),
+            new Promise((_, reject) => { timer = setT(() => reject(new Error(`timeout:${label || 'op'}`)), ms); })
+        ]);
+    }
+    const AS_AUTH_TIMEOUT_MS = 15000;
+    const AS_COMPRESS_TIMEOUT_MS = 15000;
+    const AS_PHOTO_UPLOAD_TIMEOUT_MS = 60000;
+    const AS_DOC_WRITE_TIMEOUT_MS = 20000;
+
     function compressPhotoIfPossible(file, options) {
         try {
             let fn = null;
@@ -509,7 +525,7 @@
                 if (typeof compressImageForUpload === 'function') fn = compressImageForUpload;
             } catch (_) {}
             if (!fn && typeof global.compressImageForUpload === 'function') fn = global.compressImageForUpload;
-            if (fn) return Promise.resolve(fn(file, options));
+            if (fn) return withTimeout(fn(file, options), AS_COMPRESS_TIMEOUT_MS, 'compress').catch(() => file);
         } catch (_) {}
         return Promise.resolve(file);
     }
@@ -568,7 +584,16 @@
         const safeName = String(rawName).replace(/[^\w.\-가-힣]/g, '_');
         const path = `${STORAGE_DIR}/${docId}/${Date.now()}_${index}_${safeName}`;
         const ref = storageObj.ref(path);
-        const snap = await ref.put(target);
+        try { if (typeof storageObj.setMaxUploadRetryTime === 'function') storageObj.setMaxUploadRetryTime(AS_PHOTO_UPLOAD_TIMEOUT_MS); } catch (_) {}
+        const metadata = { contentType: (target && target.type) || 'image/jpeg' };
+        const task = ref.put(target, metadata);
+        let snap;
+        try {
+            snap = await withTimeout(task, AS_PHOTO_UPLOAD_TIMEOUT_MS, 'upload');
+        } catch (error) {
+            try { if (task && typeof task.cancel === 'function') task.cancel(); } catch (_) {}
+            throw error;
+        }
         const snapRef = (snap && snap.ref) ? snap.ref : ref;
         const url = await snapRef.getDownloadURL();
         if (!isSafePhotoUrl(url, false)) throw new Error('invalid-photo-url');
@@ -2312,7 +2337,7 @@
             isSubmitting = true;
             setBusy(true, pendingPhotos.length ? '사진 업로드 중…' : '수정 중…');
             try {
-                await ensureAsAuth();
+                await withTimeout(ensureAsAuth(), AS_AUTH_TIMEOUT_MS, 'auth').catch(() => null);
                 let uploadedUrls = [];
                 if (pendingPhotos.length) {
                     uploadedUrls = await uploadPendingPhotos(targetId, pendingPhotos, (idx, total) => {
@@ -2333,7 +2358,11 @@
                 };
                 const stamp = serverTimestamp();
                 if (stamp) updateDoc.updatedAt = stamp;
-                await store.collection(COLLECTION).doc(targetId).update(updateDoc);
+                setBusy(true, '수정 중…');
+                await withTimeout(store.collection(COLLECTION).doc(targetId).update(updateDoc), AS_DOC_WRITE_TIMEOUT_MS, 'write').catch((error) => {
+                    if (String(error && error.message || '').startsWith('timeout:')) return;
+                    throw error;
+                });
 
                 const oldUrls = orig && Array.isArray(orig.imageUrls) ? orig.imageUrls : [];
                 oldUrls.filter(url => !finalUrls.includes(url)).forEach(deleteStoragePhotoByUrl);
@@ -2389,7 +2418,7 @@
         let savedOnline = false;
         let onlineEntry = null;
         try {
-            const authUser = await ensureAsAuth();
+            const authUser = await withTimeout(ensureAsAuth(), AS_AUTH_TIMEOUT_MS, 'auth').catch(() => null);
             const uid = resolveCurrentUid(authUser);
             if (!store || !uid) throw new Error('offline');
 
@@ -2415,7 +2444,13 @@
                 createdAtMs,
                 local: false
             };
-            await store.collection(COLLECTION).doc(docId).set(toFirestoreDoc(onlineEntry));
+            setBusy(true, '접수 중…');
+            // Firestore 는 연결이 약하면 쓰기를 기기에 보관했다가 자동 전송합니다. 응답을 무한정 기다리지 않습니다.
+            const writePromise = store.collection(COLLECTION).doc(docId).set(toFirestoreDoc(onlineEntry));
+            await withTimeout(writePromise, AS_DOC_WRITE_TIMEOUT_MS, 'write').catch((error) => {
+                if (String(error && error.message || '').startsWith('timeout:')) return; // 대기열에 남아 자동 전송
+                throw error;
+            });
             savedOnline = true;
         } catch (_) {
             // 네트워크·인증·스토리지가 닿지 않아도 "비밀번호 없이 자유롭게" 쓸 수 있도록 임시 접수합니다.
