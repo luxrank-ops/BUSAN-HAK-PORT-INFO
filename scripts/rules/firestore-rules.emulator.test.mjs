@@ -622,12 +622,13 @@ if (!EMULATOR_AVAILABLE) {
         test('답글 좋아요는 그 피드백을 쓴 작성자만 자기 UID 키로 바꿀 수 있다', async () => {
             await seedItemWithReply();
             const reply = (db) => doc(db, `want_board/${ITEM_ID}/replies/r1`);
-            await ok(updateDoc(reply(worker(AUTHOR)), { 'likedBy.feedback-author': true }));
-            await ok(updateDoc(reply(worker(AUTHOR)), { 'likedBy.feedback-author': deleteField() }));
+            // likedBy 키는 로그인한 사용자의 UID(작성자 uid)와 같아야 합니다.
+            await ok(updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: true }));
+            await ok(updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: deleteField() }));
             // 다른 사용자는 남의 피드백 답글에 좋아요를 붙일 수 없습니다.
             await denied(updateDoc(reply(stranger()), { 'likedBy.stranger-uid': true }));
             // 작성자도 답글 내용을 위조할 수 없습니다(좋아요와 함께 바꿔도 거부).
-            await denied(updateDoc(reply(worker(AUTHOR)), { 'likedBy.feedback-author': true, text: '위조' }));
+            await denied(updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: true, text: '위조' }));
         });
     });
 
