@@ -261,6 +261,53 @@
     }
 
     /**
+     * 좋아요 저장 실패 원인을 사용자에게 친화적인 한국어로 설명합니다.
+     * Firebase 오류 코드(error.code)를 우선 사용하고, 없으면 메시지 문자열로 추정합니다.
+     * 구체적인 원인이 드러나지 않아도 항상 안내를 주고, 상세 값은 콘솔에만 남깁니다.
+     */
+    function describeLikeError(error) {
+        const code = (error && error.code) || '';
+        const msg = String((error && error.message) || '');
+        switch (code) {
+            case 'permission-denied':
+                return '❌ 좋아요 저장이 거부됐어요. (보안 규칙이 아직 안 올라왔을 수 있어요 — 운영자에게 알려 주세요)';
+            case 'unauthenticated':
+                return '❌ 로그인 세션이 만료됐어요. 화면을 새로고침 한 뒤 다시 눌러 주세요.';
+            case 'not-found':
+                return '❌ 게시글을 찾을 수 없어요. 목록에서 게시글을 다시 열어 주세요.';
+            case 'failed-precondition':
+                return '❌ 좋아요 처리에 실패했어요. (색인·설정 문제일 수 있어요 — 잠시 후 다시 시도해 주세요)';
+            case 'resource-exhausted':
+                return '❌ 요청 한도를 초과했어요. 잠시 뒤에 다시 눌러 주세요.';
+            case 'deadline-exceeded':
+            case 'aborted':
+                return '❌ 네트워크 응답이 늦어요. 잠시 후 다시 눌러 주세요.';
+            case 'network-request-failed':
+            case 'unavailable':
+                return '❌ 네트워크 연결을 확인해 주세요. (오프라인 상태일 수 있어요)';
+            case 'cancelled':
+            case 'internal':
+                return '❌ 일시적인 오류가 있었어요. 잠시 후 다시 눌러 주세요.';
+            default:
+                break;
+        }
+        // code 가 없는 환경(구 SDK · 네트워크 스텁 등)은 메시지로 추정합니다.
+        if (/permission|권한|denied/i.test(msg)) {
+            return '❌ 좋아요 저장이 거부됐어요. (보안 규칙이 아직 안 올라왔을 수 있어요 — 운영자에게 알려 주세요)';
+        }
+        if (/unauthentic|로그인|session|만료/i.test(msg)) {
+            return '❌ 로그인 세션이 만료됐어요. 화면을 새로고침 한 뒤 다시 눌러 주세요.';
+        }
+        if (/not[\s_-]?found|찾을 수 없|없는 문서/i.test(msg)) {
+            return '❌ 게시글을 찾을 수 없어요. 목록에서 게시글을 다시 열어 주세요.';
+        }
+        if (/network|offline|네트워크|connection/i.test(msg)) {
+            return '❌ 네트워크 연결을 확인해 주세요. (오프라인 상태일 수 있어요)';
+        }
+        return '❌ 좋아요 처리에 실패했어요. 잠시 후 다시 시도해 주세요.';
+    }
+
+    /**
      * 좋아요 토글(게시글 · 댓글 공통).
      *
      * @param {Object} options
@@ -320,7 +367,7 @@
                 return { ok: true, liked: next.liked, count: next.count, likedBy: next.likedBy, uid, before, pending: true };
             }
             clearPendingLike(scope, key);
-            notify(opts, 'error', '❌ 좋아요 처리에 실패했어요. 잠시 후 다시 시도해 주세요.');
+            notify(opts, 'error', describeLikeError(error));
             try { console.warn('[board-likes] 좋아요 저장 실패:', error); } catch (_) { /* 무시 */ }
             return { ok: false, reason: 'write-failed', error, liked: before.liked, count: before.count, uid };
         }

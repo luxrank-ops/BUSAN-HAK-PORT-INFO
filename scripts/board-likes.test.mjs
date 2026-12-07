@@ -287,8 +287,42 @@ test('오프라인·인증 실패·저장 실패를 구분해서 안내하고 �
     assert.equal(failed.ok, false);
     assert.equal(failed.reason, 'write-failed');
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /좋아요 처리에 실패했어요/);
+    assert.match(errors[0], /네트워크 연결을 확인해 주세요/);
     assert.equal(failing.core.getPendingLike('post', 'p2'), null);
+});
+
+test('좋아요 저장 실패 시 Firestore 오류 코드별로 구체적인 안내를 보여준다', async () => {
+    // code 가 있는 실제 Firebase 오류를 흉내내는 stub (network/offline 스텁과 달리 .code 를 가집니다)
+    function makeCodedDb(code) {
+        const err = Object.assign(new Error(`Firestore error: ${code}`), { code });
+        const leaf = {
+            id: 'p1',
+            collection: () => leaf,
+            doc: () => leaf,
+            update: () => Promise.reject(err)
+        };
+        return { collection: () => leaf, doc: () => leaf };
+    }
+    const cases = [
+        ['permission-denied', /좋아요 저장이 거부됐어요|보안 규칙/],
+        ['unauthenticated', /로그인 세션이 만료/],
+        ['not-found', /게시글을 찾을 수 없/],
+        ['failed-precondition', /색인|설정 문제|처리에 실패/],
+        ['network-request-failed', /네트워크 연결을 확인/],
+        ['deadline-exceeded', /네트워크 응답이 늦/]
+    ];
+    for (const [code, pattern] of cases) {
+        const { core } = loadRuntime({ db: makeCodedDb(code) });
+        const errors = [];
+        const res = await core.toggleLike({
+            scope: 'post', key: 'p1', collection: 'posts', docId: 'p1', likedBy: {},
+            onError: (m) => errors.push(m)
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.reason, 'write-failed');
+        assert.equal(errors.length, 1);
+        assert.match(errors[0], pattern, `code=${code} 일 때 구체적인 안내가 와야 합니다`);
+    }
 });
 
 /* ------------------------------------------------------------------ */
