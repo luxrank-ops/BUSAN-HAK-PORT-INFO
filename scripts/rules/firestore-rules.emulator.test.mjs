@@ -323,7 +323,13 @@ if (!EMULATOR_AVAILABLE) {
                 authorUid: 'worker-a', likedBy: { 'worker-a': true }
             });
             await setDoc(doc(db, 'posts/p1/comments/c1'), {
-                name: '익명', text: '댓글', password: SHA, authorUid: 'worker-a'
+                name: '익명', text: '댓글', password: SHA, authorUid: 'worker-a',
+                likedBy: { 'worker-a': true }
+            });
+            // 자기 좋아요 하나만 들어 있는 댓글 (마지막 좋아요 취소 시나리오용)
+            await setDoc(doc(db, 'posts/p1/comments/c2'), {
+                name: '익명', text: '댓글2', password: SHA, authorUid: 'worker-a',
+                likedBy: { 'stranger-uid': true }
             });
             await setDoc(doc(db, 'ships/s1'), {
                 shipName: 'HMM ALGECIRAS', password: SHA, authorUid: 'worker-a', likedBy: { 'worker-a': true }
@@ -357,6 +363,14 @@ if (!EMULATOR_AVAILABLE) {
             await allowStep('댓글 좋아요 취소', updateDoc(commentRef(stranger()), { 'likedBy.stranger-uid': deleteField() }));
             await denyStep('남의 댓글 좋아요 키 삭제', updateDoc(commentRef(stranger()), { 'likedBy.worker-a': deleteField() }));
             await denyStep('댓글 내용+좋아요 동시 변경', updateDoc(commentRef(stranger()), { 'likedBy.stranger-uid': true, text: '바꾼 댓글' }));
+        });
+
+        test('마지막 좋아요를 취소하면 likedBy 맵이 빈 맵으로 남아 취소가 허용된다', async () => {
+            // 화면 코드는 likedBy.<uid> 키만 지웁니다 → 맵은 빈 맵으로 남고 필드 자체는 사라지지 않습니다.
+            // likedBy 필드까지 통째로 사라지면 incoming().likedBy 접근이 오류가 나므로 거부됩니다.
+            await seedBoard();
+            // c2 는 자기 좋아요 하나만 들어 있습니다 → 이걸 지우면 맵이 빈 맵이 됩니다.
+            await allowStep('마지막 좋아요 취소(빈 맵)', updateDoc(doc(stranger(), 'posts/p1/comments/c2'), { 'likedBy.stranger-uid': deleteField() }));
         });
 
         test('선박 도감과 공지사항에도 좋아요를 켜고 끌 수 있다', async () => {
