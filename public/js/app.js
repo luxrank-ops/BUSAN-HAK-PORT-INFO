@@ -10944,6 +10944,141 @@ async function delArchive(id,e){
     }
 } 
 
+/* ============================================================================
+   ❤️ 게시판 좋아요 (자유게시판 · 선박 도감 · 공지사항 · 댓글 공통)
+   - 공통 로직(순수 함수 · Firestore 쓰기 · 대기 상태)은 public/js/board-likes.js
+     (window.BoardLikesCore) 에 있고, 여기서는 화면(데이터 모델 · DOM) 연결만 합니다.
+   - 저장 형태: likedBy = { [uid]: true } — firestore.rules 의 isValidLikeToggle 규칙과 1:1
+   ========================================================================== */
+function boardLikesCore() {
+    return (typeof window !== "undefined" && window.BoardLikesCore) ? window.BoardLikesCore : null;
+}
+function boardLikeUid() {
+    const core = boardLikesCore();
+    return core ? core.currentUid() : "";
+}
+/** scope·docId·commentId 로 현재 likedBy 를 찾아옵니다(없으면 null). */
+function findBoardLikedBy(scope, docId, commentId) {
+    if (scope === "post") {
+        const item = (allPostsData || []).find(p => p.id === docId);
+        return item ? item.likedBy : null;
+    }
+    if (scope === "ship") {
+        const item = (allShipsData || []).find(s => s.id === docId);
+        return item ? item.likedBy : null;
+    }
+    if (scope === "notice") {
+        const item = (window.allNoticesCache || []).find(n => n.id === docId);
+        return item ? item.likedBy : null;
+    }
+    if (scope === "post-comment") {
+        const item = (boardCommentsById[docId] || []).find(c => c.id === commentId);
+        return item ? item.likedBy : null;
+    }
+    if (scope === "ship-comment") {
+        const item = (shipCommentsById[docId] || []).find(c => c.id === commentId);
+        return item ? item.likedBy : null;
+    }
+    return null;
+}
+/** 좋아요 결과를 데이터 모델(목록 · 댓글 배열)에 반영합니다. */
+function applyBoardLikedBy(scope, docId, commentId, likedBy) {
+    if (!likedBy) return;
+    if (scope === "post") {
+        const item = (allPostsData || []).find(p => p.id === docId);
+        if (item) item.likedBy = likedBy;
+        return;
+    }
+    if (scope === "ship") {
+        const item = (allShipsData || []).find(s => s.id === docId);
+        if (item) item.likedBy = likedBy;
+        return;
+    }
+    if (scope === "notice") {
+        const item = (window.allNoticesCache || []).find(n => n.id === docId);
+        if (item) item.likedBy = likedBy;
+        return;
+    }
+    if (scope === "post-comment") {
+        const item = (boardCommentsById[docId] || []).find(c => c.id === commentId);
+        if (item) item.likedBy = likedBy;
+        return;
+    }
+    if (scope === "ship-comment") {
+        const item = (shipCommentsById[docId] || []).find(c => c.id === commentId);
+        if (item) item.likedBy = likedBy;
+    }
+}
+/** 같은 게시글(또는 댓글)의 모든 좋아요 버튼 · 배지를 한 상태로 맞춥니다. */
+function syncBoardLikeButtons(scope, key, liked, count) {
+    const core = boardLikesCore();
+    if (!core || !scope || !key) return;
+    const nodes = document.querySelectorAll(`[data-like-scope="${scope}"][data-like-key="${key}"]`);
+    nodes.forEach(node => {
+        const isPill = node.getAttribute("data-like-variant") === "pill";
+        node.classList.toggle("is-liked", !!liked);
+        node.setAttribute("aria-pressed", liked ? "true" : "false");
+        if (isPill) {
+            node.textContent = core.formatLikePill(count, liked);
+        } else {
+            const label = core.formatLikeLabel(count, liked);
+            node.textContent = label;
+            node.setAttribute("aria-label", label);
+        }
+        node.setAttribute("title", `좋아요 ${Math.max(0, Number(count) || 0)}개`);
+    });
+}
+/** 좋아요 버튼 마크업(렌더링용). */
+function renderBoardLikeHtml(scope, key, collection, docId, commentId, likedBy, variant) {
+    const core = boardLikesCore();
+    if (!core) return "";
+    const state = core.resolveLikeState(scope, key, likedBy, boardLikeUid());
+    return core.renderLikeHtml({ scope, key, collection, docId, commentId, state, variant });
+}
+/** 좋아요 버튼 클릭 처리 — 공통 모듈에 저장 요청을 맡기고 결과를 화면에 반영합니다. */
+async function handleBoardLikeClick(scope, collection, docId, commentId, key) {
+    const core = boardLikesCore();
+    if (!core) return;
+    const likedBy = findBoardLikedBy(scope, docId, commentId);
+    const result = await core.toggleLike({
+        scope,
+        key,
+        collection,
+        docId,
+        commentId,
+        likedBy,
+        onStatus: (message) => { if (message) showToast(message); },
+        onError: (message) => { if (message) showToast(message); }
+    });
+    if (!result || result.ok !== true) {
+        // 저장에 실패했으면 서버가 알고 있는 값으로 되돌립니다.
+        const current = findBoardLikedBy(scope, docId, commentId);
+        const state = core.normalizeLikeState(current, result && result.uid);
+        syncBoardLikeButtons(scope, key, state.liked, state.count);
+        return;
+    }
+    applyBoardLikedBy(scope, docId, commentId, result.likedBy);
+    syncBoardLikeButtons(scope, key, result.liked, result.count);
+}
+// 목록 행(onclick)이 같이 실행되지 않도록 캡처 단계에서 먼저 가로챕니다.
+const BOARD_LIKE_HANDLED_SCOPES = { post: 1, ship: 1, notice: 1, "post-comment": 1, "ship-comment": 1 };
+document.addEventListener("click", (event) => {
+    const target = event && event.target;
+    if (!target || typeof target.closest !== "function") return;
+    const button = target.closest("[data-like-btn]");
+    if (!button) return;
+    const scope = button.getAttribute("data-like-scope") || "";
+    // 이 화면이 다루지 않는 범위(예: 운영자에게 bawlda 답글)는 각 모듈이 직접 처리합니다.
+    if (!BOARD_LIKE_HANDLED_SCOPES[scope]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const key = button.getAttribute("data-like-key") || "";
+    const collection = button.getAttribute("data-like-collection") || "";
+    const docId = button.getAttribute("data-like-doc") || "";
+    const commentId = button.getAttribute("data-like-comment") || "";
+    void handleBoardLikeClick(scope, collection, docId, commentId, key);
+}, true);
+
 let currentBoardPage = 1;
 function renderBoardPage(p) {
     currentBoardPage = p;
@@ -10987,6 +11122,8 @@ function renderBoardPage(p) {
         const safeContentHtml = escapeShipCommentHtml(normalizedContent);
         const viewCnt = Math.max(0, Number(x.views) || 0);
         const viewBadgeHtml = `<span id="view-badge-p-${x.id}" class="view-count-pill" title="조회수 ${viewCnt.toLocaleString()}회 (중복 조회 포함)">👁️ ${viewCnt.toLocaleString()}</span>`;
+        const likePillHtml = renderBoardLikeHtml("post", x.id, "posts", x.id, "", x.likedBy, "pill");
+        const likeBtnHtml = renderBoardLikeHtml("post", x.id, "posts", x.id, "", x.likedBy, "button");
         let attachmentsList = [];
         if (!isHidden) {
             if (Array.isArray(x.attachments) && x.attachments.length > 0) {
@@ -11022,7 +11159,7 @@ function renderBoardPage(p) {
         const bodyBlockHtml = safeContentHtml
             ? `<div class="board-detail-body${isHidden ? ' is-blinded' : ''}">${safeContentHtml}</div>`
             : (hasAnyAttachment ? '' : `<div class="board-detail-empty">📝 등록된 본문 내용이 없습니다.</div>`);
-        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${postNum}</td><td class="board-title"><div class="board-row-title-line"><span class="board-row-title-text${isHidden ? ' is-blinded' : ''}">${safeTitleHtml}</span>${attachIconHtml}${newRowBadge}${viewBadgeHtml}<span id="cmt-badge-${x.id}" class="cmt-count-pill hidden"></span><span id="arrow-${rowId}" class="board-row-arrow">▼</span></div></td><td class="board-date">${dateStr}</td><td class="board-nick">${authorName}</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="4" class="board-content-box"><div class="board-detail-card">${bodyBlockHtml}${attachmentBoxHtml}<div class="board-detail-actions"><div class="board-detail-tools"><span id="view-detail-p-${x.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span></div><div class="board-detail-manage"><button type="button" class="mini-btn is-accent" onclick="tryEditPost('${x.id}', '', '', '', '', event)">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="deletePost('${x.id}','',event)">🗑️ 삭제</button></div></div><div class="board-comments-panel"><div class="board-comments-title">💬 댓글</div><div id="cmt-list-${x.id}" class="comment-section"></div><div class="comment-form"><div class="comment-form-row"><input id="cmt-name-${x.id}" class="comment-input-sm board-comment-nickname" placeholder="항만용어 닉네임" aria-label="댓글 닉네임 (직접 수정 가능)" maxlength="50"><input id="cmt-pw-${x.id}" class="comment-input-sm" type="password" placeholder="비밀번호" aria-label="비밀번호" maxlength="30"></div><div id="cmt-preview-${x.id}" class="comment-preview-box" style="display:none;"></div><div class="comment-form-row"><input id="cmt-txt-${x.id}" class="comment-input-main" placeholder="따뜻한 댓글을 남겨주세요..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();addComment('${x.id}');}"><label for="cmt-file-${x.id}" id="cmt-file-label-${x.id}" class="comment-attach-btn" title="사진 첨부">📷</label><input type="file" id="cmt-file-${x.id}" accept="image/*" style="display:none;" onchange="handleCommentFileChange('${x.id}', this)"><button id="cmt-submit-${x.id}" class="comment-submit" onclick="addComment('${x.id}')">등록</button><button id="cmt-cancel-${x.id}" type="button" class="mini-btn btn-del comment-cancel-btn" style="display:none;" onclick="cancelBoardCommentEdit('${x.id}')">취소</button></div></div></div></div></td></tr>`);
+        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${postNum}</td><td class="board-title"><div class="board-row-title-line"><span class="board-row-title-text${isHidden ? ' is-blinded' : ''}">${safeTitleHtml}</span>${attachIconHtml}${newRowBadge}${viewBadgeHtml}${likePillHtml}<span id="cmt-badge-${x.id}" class="cmt-count-pill hidden"></span><span id="arrow-${rowId}" class="board-row-arrow">▼</span></div></td><td class="board-date">${dateStr}</td><td class="board-nick">${authorName}</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="4" class="board-content-box"><div class="board-detail-card">${bodyBlockHtml}${attachmentBoxHtml}<div class="board-detail-actions"><div class="board-detail-tools"><span id="view-detail-p-${x.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span>${likeBtnHtml}</div><div class="board-detail-manage"><button type="button" class="mini-btn is-accent" onclick="tryEditPost('${x.id}', '', '', '', '', event)">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="deletePost('${x.id}','',event)">🗑️ 삭제</button></div></div><div class="board-comments-panel"><div class="board-comments-title">💬 댓글</div><div id="cmt-list-${x.id}" class="comment-section"></div><div class="comment-form"><div class="comment-form-row"><input id="cmt-name-${x.id}" class="comment-input-sm board-comment-nickname" placeholder="항만용어 닉네임" aria-label="댓글 닉네임 (직접 수정 가능)" maxlength="50"><input id="cmt-pw-${x.id}" class="comment-input-sm" type="password" placeholder="비밀번호" aria-label="비밀번호" maxlength="30"></div><div id="cmt-preview-${x.id}" class="comment-preview-box" style="display:none;"></div><div class="comment-form-row"><input id="cmt-txt-${x.id}" class="comment-input-main" placeholder="따뜻한 댓글을 남겨주세요..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();addComment('${x.id}');}"><label for="cmt-file-${x.id}" id="cmt-file-label-${x.id}" class="comment-attach-btn" title="사진 첨부">📷</label><input type="file" id="cmt-file-${x.id}" accept="image/*" style="display:none;" onchange="handleCommentFileChange('${x.id}', this)"><button id="cmt-submit-${x.id}" class="comment-submit" onclick="addComment('${x.id}')">등록</button><button id="cmt-cancel-${x.id}" type="button" class="mini-btn btn-del comment-cancel-btn" style="display:none;" onclick="cancelBoardCommentEdit('${x.id}')">취소</button></div></div></div></div></td></tr>`);
     });
     l.innerHTML = rowsHtml.join("");
     pageData.forEach(x => {
@@ -11070,6 +11207,8 @@ function renderShipPage(p) {
         const starBadge = diff > 0 ? `<span class="ship-badge-star" title="작업 난이도 ${diff}점">${"★".repeat(diff)}${"☆".repeat(5 - diff)}</span>` : "";
         const viewCnt = Math.max(0, Number(ship.views) || 0);
         const viewBadgeHtml = `<span id="view-badge-s-${ship.id}" class="view-count-pill" title="조회수 ${viewCnt.toLocaleString()}회 (중복 조회 포함)">👁️ ${viewCnt.toLocaleString()}</span>`;
+        const likePillHtml = renderBoardLikeHtml("ship", ship.id, "ships", ship.id, "", ship.likedBy, "pill");
+        const likeBtnHtml = renderBoardLikeHtml("ship", ship.id, "ships", ship.id, "", ship.likedBy, "button");
         const sTags = extractShipTags(ship);
         const warnTags = ["#브릿지주의", "#라싱바무거움", "#턴버클뻑뻑함", "#통로협소"];
         const tagsInlineHtml = sTags.length > 0
@@ -11085,7 +11224,7 @@ function renderShipPage(p) {
             : "";
         const rowId = `s-${ship.id}`;
         const postNum = filteredShips.length - ((p - 1) * postsPerPage) - index;
-        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${postNum}</td><td class="board-title"><div class="board-row-title-line"><span class="board-row-title-text">🚢 ${safeShipNameHtml}</span>${starBadge}${shipNewBadge}${viewBadgeHtml}<span id="arrow-${rowId}" class="board-row-arrow">▼</span></div>${tagsInlineHtml}</td><td class="board-date">${dateStr}</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="3" class="board-content-box"><div class="board-detail-card">${detailMetaHtml}${safeShipFeatHtml}${legacyOnshoreHtml}${imageHtml}<div class="board-detail-actions"><div class="board-detail-tools"><button type="button" class="mini-btn" onclick="sendShipInfoToWage('${ship.id}', event)">🧮 임금계산기로</button><button type="button" class="mini-btn" onclick="sendShipInfoToWorkLog('${ship.id}', event)">📅 근무일지로</button><span id="view-detail-s-${ship.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span></div><div class="board-detail-manage"><button type="button" class="mini-btn is-accent" onclick="tryEditShip('${ship.id}', '', '', '')">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="deleteShip('${ship.id}',event)">🗑️ 삭제</button></div></div>${renderShipCommentMarkup(ship.id)}</div></td></tr>`);
+        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${postNum}</td><td class="board-title"><div class="board-row-title-line"><span class="board-row-title-text">🚢 ${safeShipNameHtml}</span>${starBadge}${shipNewBadge}${viewBadgeHtml}${likePillHtml}<span id="arrow-${rowId}" class="board-row-arrow">▼</span></div>${tagsInlineHtml}</td><td class="board-date">${dateStr}</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="3" class="board-content-box"><div class="board-detail-card">${detailMetaHtml}${safeShipFeatHtml}${legacyOnshoreHtml}${imageHtml}<div class="board-detail-actions"><div class="board-detail-tools"><button type="button" class="mini-btn" onclick="sendShipInfoToWage('${ship.id}', event)">🧮 임금계산기로</button><button type="button" class="mini-btn" onclick="sendShipInfoToWorkLog('${ship.id}', event)">📅 근무일지로</button><span id="view-detail-s-${ship.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span>${likeBtnHtml}</div><div class="board-detail-manage"><button type="button" class="mini-btn is-accent" onclick="tryEditShip('${ship.id}', '', '', '')">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="deleteShip('${ship.id}',event)">🗑️ 삭제</button></div></div>${renderShipCommentMarkup(ship.id)}</div></td></tr>`);
     });
     list.innerHTML = rowsHtml.join("");
     const totalPages = Math.ceil(filteredShips.length / postsPerPage);
@@ -11213,7 +11352,8 @@ function loadShipComments(shipId) {
             const imgHtml = (!isHidden && comment.imageUrl)
                 ? `<div><img src="${escapeShipCommentHtml(comment.imageUrl)}" loading="lazy" alt="댓글 첨부 이미지" class="comment-img-thumb" onclick="document.getElementById('imageModal').style.display='flex'; document.getElementById('modalImage').src=this.src;" title="클릭하여 원본 확대 보기"></div>`
                 : "";
-            items.push(`<div class="comment-item"><div class="comment-item-body"><div><span class="comment-meta">${safeName}:</span><span class="comment-text${isHidden ? ' is-blinded' : ''}">${safeText}</span></div>${imgHtml}</div><div class="comment-actions"><button type="button" class="mini-btn" onclick="editShipComment('${shipId}','${doc.id}')">수정</button><button type="button" class="mini-btn btn-del" onclick="deleteShipComment('${shipId}','${doc.id}')">삭제</button></div></div>`);
+            const shipCmtLikeHtml = renderBoardLikeHtml("ship-comment", `${shipId}#${doc.id}`, "ships", shipId, doc.id, comment.likedBy, "button");
+            items.push(`<div class="comment-item"><div class="comment-item-body"><div><span class="comment-meta">${safeName}:</span><span class="comment-text${isHidden ? ' is-blinded' : ''}">${safeText}</span></div>${imgHtml}</div><div class="comment-actions">${shipCmtLikeHtml}<button type="button" class="mini-btn" onclick="editShipComment('${shipId}','${doc.id}')">수정</button><button type="button" class="mini-btn btn-del" onclick="deleteShipComment('${shipId}','${doc.id}')">삭제</button></div></div>`);
         });
         list.innerHTML = items.length > 0 ? items.join("") : "<div class='comment-empty'>첫 댓글을 남겨보세요.</div>";
     }, error => {
@@ -11413,7 +11553,8 @@ function loadComments(pid) {
             const imgHtml = (!isHidden && c.imageUrl)
                 ? `<div><img src="${escapeShipCommentHtml(c.imageUrl)}" loading="lazy" alt="댓글 첨부 이미지" class="comment-img-thumb" onclick="document.getElementById('imageModal').style.display='flex'; document.getElementById('modalImage').src=this.src;" title="클릭하여 원본 확대 보기"></div>`
                 : "";
-            items.push(`<div class="comment-item"><div class="comment-item-body"><div><span class="comment-meta">${safeName}:</span><span class="comment-text${isHidden ? ' is-blinded' : ''}">${safeText}</span></div>${imgHtml}</div><div class="comment-actions"><button type="button" class="mini-btn" onclick="editComment('${pid}','${d.id}')">수정</button><button type="button" class="mini-btn btn-del" onclick="deleteComment('${pid}','${d.id}','${safePw}')">삭제</button></div></div>`);
+            const cmtLikeHtml = renderBoardLikeHtml("post-comment", `${pid}#${d.id}`, "posts", pid, d.id, c.likedBy, "button");
+            items.push(`<div class="comment-item"><div class="comment-item-body"><div><span class="comment-meta">${safeName}:</span><span class="comment-text${isHidden ? ' is-blinded' : ''}">${safeText}</span></div>${imgHtml}</div><div class="comment-actions">${cmtLikeHtml}<button type="button" class="mini-btn" onclick="editComment('${pid}','${d.id}')">수정</button><button type="button" class="mini-btn btn-del" onclick="deleteComment('${pid}','${d.id}','${safePw}')">삭제</button></div></div>`);
         });
         el.innerHTML = items.length > 0 ? items.join("") : "<div class='comment-empty'>첫 댓글을 남겨보세요.</div>";
     }, err => { console.warn("댓글 로드 오류:", err); });
@@ -12137,10 +12278,12 @@ function renderNoticePage(p) {
         const pinnedPrefix = isPinned ? `<span class="board-row-pinned">우선공지</span>` : '';
         const viewCnt = Math.max(0, Number(x.views) || 0);
         const viewBadgeHtml = `<span id="view-badge-n-${x.id}" class="view-count-pill" title="조회수 ${viewCnt.toLocaleString()}회 (중복 조회 포함)">👁️ ${viewCnt.toLocaleString()}</span>`;
+        const likePillHtml = renderBoardLikeHtml("notice", x.id, "notices", x.id, "", x.likedBy, "pill");
+        const likeBtnHtml = renderBoardLikeHtml("notice", x.id, "notices", x.id, "", x.likedBy, "button");
         const bodyHtml = linkedContent
             ? `<div class="board-detail-body">${linkedContent}</div>`
             : (imageHtml ? '' : `<div class="board-detail-empty">📝 등록된 공지 내용이 없습니다.</div>`);
-        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row${isPinned ? ' is-pinned' : ''}" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${noLabel}</td><td class="board-title"><div class="board-row-title-line">${pinnedPrefix}<span class="board-row-title-text${isPinned ? ' is-pinned' : ''}">${safeTitleHtml}</span>${attachIconHtml}${rowNewBadge}${viewBadgeHtml}<span id="arrow-${rowId}" class="board-row-arrow">▼</span></div></td><td class="board-date">${dateStr}</td><td class="board-nick">관리자</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="4" class="board-content-box"><div class="board-detail-card${isPinned ? ' is-pinned' : ''}">${bodyHtml}${imageHtml}<div class="board-detail-actions"><div class="board-detail-tools"><span id="view-detail-n-${x.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span></div><div class="board-detail-manage"><button type="button" class="mini-btn ${isPinned ? 'is-muted' : 'is-accent'}" onclick="toggleNoticePriority('${x.id}', event)">📌 ${isPinned ? '우선고정 해제' : '우선공지 고정'}</button><button type="button" class="mini-btn is-accent" onclick="startEditNotice('${x.id}', '', '', null, event)">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="delNotice('${x.id}',event)">🗑️ 삭제</button></div></div></div></td></tr>`);
+        rowsHtml.push(`<tr id="row-${rowId}" class="board-summary-row${isPinned ? ' is-pinned' : ''}" onclick="toggleBoardRow('${rowId}')"><td class="board-no">${noLabel}</td><td class="board-title"><div class="board-row-title-line">${pinnedPrefix}<span class="board-row-title-text${isPinned ? ' is-pinned' : ''}">${safeTitleHtml}</span>${attachIconHtml}${rowNewBadge}${viewBadgeHtml}${likePillHtml}<span id="arrow-${rowId}" class="board-row-arrow">▼</span></div></td><td class="board-date">${dateStr}</td><td class="board-nick">관리자</td></tr><tr id="${rowId}" class="board-content-row"><td colspan="4" class="board-content-box"><div class="board-detail-card${isPinned ? ' is-pinned' : ''}">${bodyHtml}${imageHtml}<div class="board-detail-actions"><div class="board-detail-tools"><span id="view-detail-n-${x.id}" class="board-detail-views">👁️ 조회수 ${viewCnt.toLocaleString()}회</span>${likeBtnHtml}</div><div class="board-detail-manage"><button type="button" class="mini-btn ${isPinned ? 'is-muted' : 'is-accent'}" onclick="toggleNoticePriority('${x.id}', event)">📌 ${isPinned ? '우선고정 해제' : '우선공지 고정'}</button><button type="button" class="mini-btn is-accent" onclick="startEditNotice('${x.id}', '', '', null, event)">✏️ 수정</button><button type="button" class="mini-btn btn-del" onclick="delNotice('${x.id}',event)">🗑️ 삭제</button></div></div></div></td></tr>`);
     });
     l.innerHTML = rowsHtml.join("");
     renderNoticePagination(p);

@@ -47,6 +47,32 @@ service cloud.firestore {
           (incoming().deletedBy is string && incoming().deletedBy.size() <= 64));
     }
 
+    // ---------------------------------------------------------
+    // ❤️ 게시판 좋아요(likedBy) 공통 검증 (2026-12-07)
+    //   - 저장 형태: likedBy = { [uid]: true }  (게시글 · 댓글 · 답글 공통)
+    //   - 인증된 세션이면 누구나 "자기 UID 키 하나만" 켜고 끌 수 있습니다.
+    //     → 화면에서 몇 번 눌러도 개수는 1 만 늘어납니다(중복 좋아요 차단).
+    //   - 남의 좋아요 키를 지우거나, 여러 개를 한꺼번에 조작할 수 없습니다.
+    //   - 화면 코드(public/js/board-likes.js)의 운영값과 이 규칙은 함께 바꿔야 합니다.
+    //
+    // ⚠️ 규칙 언어 제약: 함수는 return 문이 하나뿐이어야 하고 if/else 를 쓸 수 없습니다.
+    //    (그래서 분기가 필요하면 삼항 연산자로 한 줄 return 안에 담습니다.)
+    //    likedBy 필드 자체를 통째로 지우는 요청은 필드가 없어져 오류가 나므로 거부됩니다.
+    //    화면 코드는 likedBy.<uid> 키만 지우므로(맵은 빈 맵으로 남습니다) 문제가 없습니다.
+    // ---------------------------------------------------------
+    function likedByMap(data) {
+      return ('likedBy' in data && data.likedBy is map) ? data.likedBy : {};
+    }
+
+    function isValidLikeToggle() {
+      return isSignedIn() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['likedBy']) &&
+        incoming().likedBy is map &&
+        incoming().likedBy.size() <= 500 &&
+        incoming().likedBy.diff(likedByMap(existing())).affectedKeys().hasOnly([request.auth.uid]) &&
+        (!(request.auth.uid in incoming().likedBy) || incoming().likedBy[request.auth.uid] == true);
+    }
+
     // ⚓ 난작업 모선 표시(nanWork 플래그 · '#난작업'/'#난작업 모선' 태그)는 비밀번호 검증을 거친
     // 서버 경로(POST /api/nan-work-ship · 관리자 SDK)만 바꿀 수 있습니다(2026-12-02 운영자 요청).
     // 클라이언트는 새로 켜거나·끄거나·태그를 추가하거나·빼는 쓰기가 모두 거부되고,
@@ -300,7 +326,7 @@ service cloud.firestore {
     match /notices/{noticeId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && (isAdmin() || isAutoNoticeId(noticeId));
-      allow update: if isSignedIn() && (isAdmin() || isAutoNoticeId(noticeId) || isValidViewCountIncrement());
+      allow update: if isSignedIn() && (isAdmin() || isAutoNoticeId(noticeId) || isValidViewCountIncrement() || isValidLikeToggle());
       allow delete: if isAdmin();
     }
 
@@ -310,8 +336,10 @@ service cloud.firestore {
         (!('views' in incoming()) || incoming().views == 0) &&
         (!('authorUid' in incoming()) || incoming().authorUid == null || incoming().authorUid == request.auth.uid);
       // 내용 수정은 비밀번호를 바꾸지 못합니다(비밀번호 선점·잠금 공격 차단). 삭제는 소프트 삭제만.
+      // 좋아요(likedBy)는 누구나 자기 UID 키 하나만 바꿀 수 있습니다.
       allow update: if isSignedIn() && isValidId(postId) && (
         isValidViewCountIncrement() ||
+        isValidLikeToggle() ||
         (isAuthorOrLegacy() && isValidBoardPost(incoming()) && incoming().password == existing().password) ||
         (isAuthorOrLegacy() && isValidSoftDelete())
       );
@@ -322,6 +350,7 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(commentId) && isValidBoardComment(incoming()) &&
           (!('authorUid' in incoming()) || incoming().authorUid == null || incoming().authorUid == request.auth.uid);
         allow update: if isSignedIn() && isValidId(commentId) && (
+          isValidLikeToggle() ||
           (isAuthorOrLegacy() && isValidBoardComment(incoming()) && incoming().password == existing().password) ||
           (isAuthorOrLegacy() && isValidSoftDelete())
         );
@@ -341,6 +370,7 @@ service cloud.firestore {
       // 수정: 난작업 모선 표시(nanWork 플래그 · 태그)를 바꾸는 쓰기는 거부합니다(서버 전용).
       allow update: if isSignedIn() && isValidId(shipId) && (
         isValidViewCountIncrement() ||
+        isValidLikeToggle() ||
         (isAuthorOrLegacy() && incoming().shipName is string && incoming().shipName.size() <= 120 &&
           isSha256Hash(incoming().password) && incoming().password == existing().password &&
           keepsNanWorkUntouched()) ||
@@ -353,6 +383,7 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(commentId) && isValidBoardComment(incoming()) &&
           (!('authorUid' in incoming()) || incoming().authorUid == null || incoming().authorUid == request.auth.uid);
         allow update: if isSignedIn() && isValidId(commentId) && (
+          isValidLikeToggle() ||
           (isAuthorOrLegacy() && isValidBoardComment(incoming()) && incoming().password == existing().password) ||
           (isAuthorOrLegacy() && isValidSoftDelete())
         );
@@ -433,16 +464,11 @@ service cloud.firestore {
     }
 
     function asLikedMap(data) {
-      return ('likedBy' in data && data.likedBy is map) ? data.likedBy : {};
+      return likedByMap(data);
     }
 
     function isValidAsLikeToggle() {
-      return isSignedIn() &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['likedBy']) &&
-        incoming().likedBy is map &&
-        incoming().likedBy.size() <= 500 &&
-        incoming().likedBy.diff(asLikedMap(existing())).affectedKeys().hasOnly([request.auth.uid]) &&
-        (!(request.auth.uid in incoming().likedBy) || incoming().likedBy[request.auth.uid] == true);
+      return isValidLikeToggle();
     }
 
     function isValidAsImageUrls(data) {
@@ -617,7 +643,8 @@ service cloud.firestore {
         data.text is string && data.text.size() >= 1 && data.text.size() <= 3000 &&
         data.createdAtMs is int && data.createdAtMs > 0 && data.createdAtMs <= 4102444800000 &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
-        (!('isAdminReply' in data) || data.isAdminReply is bool);
+        (!('isAdminReply' in data) || data.isAdminReply is bool) &&
+        (!('likedBy' in data) || (data.likedBy is map && data.likedBy.size() <= 500));
     }
 
     // ⚠️ 2026-10-28 수정: 보안 규칙 언어에는 리스트 반복(람다 `x => ...`) 문법이 없습니다.
@@ -670,7 +697,12 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() && isValidId(replyId) && isAdmin() &&
           isValidWantReply(incoming()) && incoming().itemId == itemId;
-        allow update, delete: if isAdmin();
+        // 관리자 답글에 대한 좋아요는 "그 피드백을 쓴 작성자"만 자기 UID 키 하나로 바꿀 수 있습니다.
+        allow update: if isSignedIn() && isValidId(replyId) && (
+          isAdmin() ||
+          (isWantItemAuthor(itemId) && isValidLikeToggle())
+        );
+        allow delete: if isAdmin();
       }
     }
 

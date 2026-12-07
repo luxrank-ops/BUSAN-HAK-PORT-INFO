@@ -180,6 +180,8 @@ function transformHtml(html, screenLockPin, emergencyPin = screenLockPin, emerge
 /** service-worker.js 프리캐시·HTML 과 동일한 전역 스크립트 로드 순서 */
 const JS_LOAD_ORDER = [
   'js/notifications.js',
+  'js/legacy-cutover.js',
+  'js/board-likes.js',
   'js/app.js',
   'js/roster-engine.js',
   'js/leader-access.js',

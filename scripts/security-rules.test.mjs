@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { readAppJs } from './app-source.mjs';
 
 const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
@@ -169,6 +170,69 @@ test('터미널 시설·정비 A/S 요청(terminal_as_requests)은 익명 접수
     assert.doesNotMatch(appJs, /kkung_chain|KkungKkungTtaCore|isValidKkungWord/, '옛 릴레이 코드가 남아 있으면 안 됩니다');
 });
 
+test('❤️ 게시판 좋아요: 인증된 누구나 자기 UID 키 하나만 바꿀 수 있다 (남의 좋아요 조작 차단)', () => {
+    assert.match(rules, /function isValidLikeToggle\(\) \{/);
+    assert.match(rules, /function likedByMap\(data\) \{/);
+    // likedBy 이외의 필드는 같이 바꿀 수 없습니다(내용·비밀번호 변조 차단).
+    assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['likedBy'\]\)/);
+    // 자기 UID 키만 달라야 합니다.
+    assert.match(rules, /incoming\(\)\.likedBy\.diff\(likedByMap\(existing\(\)\)\)\.affectedKeys\(\)\.hasOnly\(\[request\.auth\.uid\]\)/);
+    // 좋아요 값은 반드시 true 여야 합니다(임의 값 주입 차단).
+    assert.match(rules, /\(!\(request\.auth\.uid in incoming\(\)\.likedBy\) \|\| incoming\(\)\.likedBy\[request\.auth\.uid\] == true\)/);
+    // 맵 크기 상한(무한정 커지는 likedBy 차단).
+    assert.match(rules, /incoming\(\)\.likedBy\.size\(\) <= 500/);
+    // 인증 없이는 좋아요를 바꿀 수 없습니다.
+    assert.match(rules, /function isValidLikeToggle\(\) \{\s*return isSignedIn\(\) &&/);
+    // likedBy 가 맵이 아니면(문자열·숫자 주입) 거부합니다.
+    assert.match(rules, /incoming\(\)\.likedBy is map/);
+
+    // 자유게시판 · 선박 도감 · 공지사항 · 각 댓글 · 운영자에게 답글이 모두 이 규칙을 씁니다.
+    const posts = blockBody(rules, 'match /posts/{postId}');
+    assert.match(posts, /isValidLikeToggle\(\)/);
+    const ships = blockBody(rules, 'match /ships/{shipId}');
+    assert.match(ships, /isValidLikeToggle\(\)/);
+    const notices = blockBody(rules, 'match /notices/{noticeId}');
+    assert.match(notices, /isValidLikeToggle\(\)/);
+    const wantReplies = blockBody(rules, 'match /replies/{replyId}');
+    assert.match(wantReplies, /isWantItemAuthor\(itemId\) && isValidLikeToggle\(\)/);
+
+    // 좋아요 규칙에 관리자 우회나 비밀번호 검사가 섞이면 안 됩니다.
+    const likeFn = blockBody(rules, 'function isValidLikeToggle()');
+    assert.doesNotMatch(likeFn, /password|isAdmin\(\)/, '좋아요 규칙에 관리자 우회나 비밀번호 검사가 섞이면 안 됩니다');
+});
+
+test('⚠️ 보안 규칙 함수는 return 하나뿐이어야 한다 (if/else 사용 금지)', () => {
+    // Firestore 규칙 언어는 if/else 를 지원하지 않습니다(함수는 return 문 하나뿐).
+    // 2026-12-07 사고: 좋아요 규칙에 if 블록을 넣었더니 에뮬레이터가 규칙을 컴파일하지 못해
+    // 보안 규칙 테스트 48개가 통째로 취소됐습니다. 같은 실수를 반복하지 않게 막아 둡니다.
+    const functionBlocks = [];
+    const marker = /function\s+([A-Za-z0-9_]+)\s*\(/g;
+    let match;
+    while ((match = marker.exec(rules)) !== null) {
+        const open = rules.indexOf('{', marker.lastIndex);
+        if (open < 0) continue;
+        let depth = 0;
+        let end = -1;
+        for (let i = open; i < rules.length; i++) {
+            if (rules[i] === '{') depth++;
+            else if (rules[i] === '}') {
+                depth--;
+                if (depth === 0) { end = i; break; }
+            }
+        }
+        if (end < 0) continue;
+        functionBlocks.push({ name: match[1], body: rules.slice(open, end + 1) });
+        marker.lastIndex = end;
+    }
+    assert.ok(functionBlocks.length > 10, '규칙 함수를 찾아야 합니다');
+    for (const fn of functionBlocks) {
+        assert.doesNotMatch(fn.body, /\bif\s*\(/, `규칙 함수 ${fn.name}() 에 if 문을 쓸 수 없습니다 (return 하나만 허용)`);
+        assert.doesNotMatch(fn.body, /\belse\b/, `규칙 함수 ${fn.name}() 에 else 를 쓸 수 없습니다 (return 하나만 허용)`);
+        const returns = fn.body.match(/\breturn\b/g) || [];
+        assert.ok(returns.length <= 1, `규칙 함수 ${fn.name}() 의 return 이 ${returns.length} 개입니다 (return 하나만 허용)`);
+    }
+});
+
 test('규칙 파일에 보안 규칙 언어가 지원하지 않는 람다(=>)가 없어야 한다 (배포 거부 방지)', () => {
     // 2026-10-28 사고: want_board 인덱스 검사에 `data.items.all(item => ...)` 를 썼는데,
     // 보안 규칙 언어에는 리스트 반복(람다) 문법이 없어 규칙 전체가 컴파일 실패했습니다.
@@ -216,4 +280,172 @@ test('Storage 규칙: 읽기는 공개, 쓰기는 로그인(익명 인증 포함
 test('firebase.json 이 storage.rules 를 배포 대상으로 연결한다', () => {
     const cfg = JSON.parse(readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
     assert.equal(cfg.storage && cfg.storage.rules, 'storage.rules', 'firebase.json 의 storage.rules 설정이 storage.rules 파일을 가리켜야 합니다');
+});
+
+/* ============================================================================
+   ❤️ 좋아요 규칙 "의미" 검증 — 규칙 파일의 식을 그대로 JS 로 옮겨 실행합니다.
+   (Firestore 에뮬레이터 없이도 "누가 무엇을 바꿀 수 있는가" 를 확인하는 안전망.
+    CI 의 `npm run test:rules` 가 실제 에뮬레이터로 한 번 더 확인합니다.)
+   ========================================================================== */
+
+/** 규칙 파일에서 함수 정의 통째를 잘라냅니다(중괄호 균형). */
+function extractRuleFunction(source, name) {
+    const marker = source.indexOf(`function ${name}(`);
+    assert.ok(marker >= 0, `규칙에서 ${name} 을 찾지 못했습니다`);
+    const open = source.indexOf('{', marker);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+        if (source[i] === '{') depth++;
+        else if (source[i] === '}') {
+            depth--;
+            if (depth === 0) return source.slice(marker, i + 1);
+        }
+    }
+    throw new Error(`규칙 함수가 닫히지 않았습니다: ${name}`);
+}
+
+/**
+ * firestore.rules 의 좋아요 규칙을 JS 로 옮겨 실행할 수 있게 만듭니다.
+ * - incoming() / existing() → 문서 객체
+ * - request.auth.uid       → authUid
+ * - `X is map`             → isMap(X)
+ * - Map.diff().affectedKeys().hasOnly([...]) → 같은 의미의 헬퍼
+ */
+function createLikeRuleEvaluator() {
+    const source = [
+        extractRuleFunction(rules, 'likedByMap'),
+        extractRuleFunction(rules, 'isValidLikeToggle')
+    ].join('\n')
+        .replace(/incoming\(\)/g, 'incoming')
+        .replace(/existing\(\)/g, 'existing')
+        .replace(/request\.auth\.uid/g, 'authUid')
+        .replace(/([A-Za-z_][A-Za-z0-9_.]*)\s+is\s+map/g, 'isMap($1)');
+
+    const sandbox = {
+        authUid: null,
+        isSignedIn: () => typeof sandbox.authUid === 'string' && sandbox.authUid.length > 0,
+        isMap: (value) => !!value && typeof value === 'object' && !Array.isArray(value)
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(`
+        function diffKeys(a, b) {
+            const av = (a && typeof a === 'object') ? a : {};
+            const bv = (b && typeof b === 'object') ? b : {};
+            const keys = [];
+            Object.keys(av).forEach(function (k) {
+                const same = (k in bv) && JSON.stringify(av[k]) === JSON.stringify(bv[k]);
+                if (!same) keys.push(k);
+            });
+            Object.keys(bv).forEach(function (k) { if (!(k in av)) keys.push(k); });
+            return keys;
+        }
+        function withHasOnly(keys) {
+            // Firestore 규칙의 hasOnly(list) = "이 집합이 list 의 부분집합인가"
+            Object.defineProperty(keys, 'hasOnly', {
+                value: function (others) {
+                    const allow = others || [];
+                    return keys.every(function (k) { return allow.indexOf(k) !== -1; });
+                },
+                enumerable: false, configurable: true
+            });
+            return keys;
+        }
+        Object.defineProperty(Object.prototype, 'size', {
+            value: function () { return Object.keys(this).length; },
+            enumerable: false, configurable: true
+        });
+        Object.defineProperty(Object.prototype, 'diff', {
+            value: function (other) {
+                const self = this;
+                return { affectedKeys: function () { return withHasOnly(diffKeys(self, other)); } };
+            },
+            enumerable: false, configurable: true
+        });
+        let incoming = {};
+        let existing = {};
+        ${source}
+    `, sandbox);
+    return sandbox;
+}
+
+/** 저장 요청 하나를 규칙에 통과시킬 수 있는지 계산합니다. */
+function canLikeChange({ uid = null, existing = {}, incoming = {} } = {}) {
+    const sandbox = createLikeRuleEvaluator();
+    sandbox.authUid = uid;
+    // 문서는 같은 realm 안에서 만들어야 헬퍼(size/diff)가 붙습니다.
+    vm.runInContext(`
+        incoming = ${JSON.stringify(incoming)};
+        existing = ${JSON.stringify(existing)};
+    `, sandbox);
+    return vm.runInContext('isValidLikeToggle()', sandbox) === true;
+}
+
+test('❤️ 좋아요 규칙의 의미: 자기 UID 키 하나만 바꿀 수 있다', () => {
+    // 1) 자기 좋아요 추가 (기존 좋아요가 없어도 됩니다)
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-0': true } },
+        incoming: { likedBy: { 'u-0': true, 'u-1': true } }
+    }), true);
+
+    // 2) 자기 좋아요 취소 (맵에서 자기 키만 사라집니다)
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-0': true, 'u-1': true } },
+        incoming: { likedBy: { 'u-0': true } }
+    }), true);
+
+    // 3) 남의 좋아요를 지우면 거부
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-0': true } },
+        incoming: { likedBy: {} }
+    }), false);
+
+    // 4) 자기 키에 임의 값을 넣으면 거부(false 주입 차단)
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-0': true } },
+        incoming: { likedBy: { 'u-0': true, 'u-1': false } }
+    }), false);
+
+    // 5) 여러 키를 한 번에 바꾸면 거부
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-0': true } },
+        incoming: { likedBy: { 'u-0': true, 'u-1': true, 'u-2': true } }
+    }), false);
+
+    // 6) 좋아요와 본문을 함께 바꾸면 거부
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: {}, content: '원문' },
+        incoming: { likedBy: { 'u-1': true }, content: '바꾼 본문' }
+    }), false);
+
+    // 7) 로그인하지 않으면 무조건 거부
+    assert.equal(canLikeChange({
+        uid: null,
+        existing: { likedBy: {} },
+        incoming: { likedBy: { 'u-1': true } }
+    }), false);
+});
+
+test('❤️ 마지막 좋아요 취소(맵에서 자기 키만 삭제)는 허용된다', () => {
+    // 화면 코드는 likedBy.<uid> 키만 지웁니다 → 빈 맵이 남으므로 정상 처리되어야 합니다.
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-1': true } },
+        incoming: { likedBy: {} }
+    }), true);
+});
+
+test('❤️ likedBy 맵 자체를 통째로 지우는 요청은 거부된다', () => {
+    // likedBy 필드가 사라지면 incoming().likedBy 접근이 오류가 나므로 거부됩니다.
+    // (화면 코드(public/js/board-likes.js)는 맵 키만 지우므로 이 경로는 쓰지 않습니다.)
+    assert.equal(canLikeChange({
+        uid: 'u-1',
+        existing: { likedBy: { 'u-1': true } },
+        incoming: {}
+    }), false);
 });

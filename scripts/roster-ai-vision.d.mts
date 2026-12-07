@@ -54,6 +54,8 @@ export interface RosterAiVisionRequestOptions {
     state?: { blockedUntil?: number };
     /** 이 요청 전체에 쓸 수 있는 시간(ms) — 넘으면 다음 모델 시도 없이 기존 판독으로 내려갑니다. */
     totalBudgetMs?: number;
+    /** 이 항만에서 실제로 일하는 작업자 이름 목록 — AI 판독 시 철자 힌트로 넣습니다(선택). */
+    knownNames?: string[];
     /** 5xx 재시도 간격(ms) 목록 — 테스트에서 0 으로 줄일 때 씁니다. */
     retryDelaysMs?: number[];
     models?: string[];

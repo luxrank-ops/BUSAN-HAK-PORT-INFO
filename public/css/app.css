@@ -1722,6 +1722,49 @@
     .view-count-pill { display: inline-flex; align-items: center; gap: var(--sp-2); background: var(--n-050); color: var(--n-500); border: 1px solid var(--n-250); border-radius: var(--radius-pill); padding: var(--sp-2) var(--sp-5); font-size: var(--fs-1); font-weight: var(--fw-extrabold); margin-left: 0; vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap; }
     body.dark-mode .cmt-count-pill { background: var(--n-900); color: var(--blue-100); border-color: var(--blue-700); }
     body.dark-mode .view-count-pill { background: var(--n-900); color: var(--n-250); border-color: var(--n-500); }
+    /* ❤️ 게시판 좋아요 버튼 · 배지 (자유게시판 · 선박 도감 · 공지사항 · 댓글 공통) */
+    .like-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-2);
+        min-height: 30px;
+        padding: var(--sp-3) var(--sp-8);
+        border: 1px solid var(--blue-200);
+        border-radius: var(--radius-pill);
+        background: var(--n-000);
+        color: var(--blue-800);
+        font-size: var(--fs-3);
+        font-weight: var(--fw-black);
+        cursor: pointer;
+        touch-action: manipulation;
+        transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    }
+    .like-btn:hover { background: var(--blue-50); border-color: var(--blue-400); }
+    .like-btn.is-liked { border-color: var(--red-300); background: var(--red-50); color: var(--red-600); }
+    .like-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--sp-2);
+        padding: var(--sp-2) var(--sp-5);
+        border: 1px solid var(--n-250);
+        border-radius: var(--radius-pill);
+        background: var(--n-050);
+        color: var(--n-500);
+        font-size: var(--fs-1);
+        font-weight: var(--fw-extrabold);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        vertical-align: middle;
+        cursor: pointer;
+        touch-action: manipulation;
+        transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    }
+    .like-pill:hover { background: var(--red-50); border-color: var(--red-300); color: var(--red-600); }
+    .like-pill.is-liked { border-color: var(--red-300); background: var(--red-50); color: var(--red-600); }
+    body.dark-mode .like-btn { background: var(--n-800); border-color: var(--blue-500); color: var(--blue-100); }
+    body.dark-mode .like-btn.is-liked { background: rgba(220, 38, 38, 0.18); border-color: var(--red-500); color: var(--red-300); }
+    body.dark-mode .like-pill { background: var(--n-900); border-color: var(--n-500); color: var(--n-250); }
+    body.dark-mode .like-pill.is-liked { background: rgba(220, 38, 38, 0.18); border-color: var(--red-500); color: var(--red-300); }
     body.dark-mode .ship-badge-star { background: rgba(217, 119, 6, 0.22); color: var(--amber-300); border-color: var(--amber-600); }
     /* 📊 관리자 통합 운영 통계 대시보드 스타일 */
     .stats-kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-8); margin-bottom: 12px; }

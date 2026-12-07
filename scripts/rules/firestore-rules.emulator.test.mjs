@@ -20,7 +20,7 @@ import {
     assertSucceeds,
     initializeTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, addDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, addDoc, writeBatch, serverTimestamp, deleteField } from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-busan-hak-port';
 const RULES_PATH = fileURLToPath(new URL('../../firestore.rules', import.meta.url));
@@ -296,6 +296,94 @@ if (!EMULATOR_AVAILABLE) {
         });
     });
 
+    /** 어떤 조작에서 실패했는지 라벨로 알 수 있게 합니다(에뮬레이터 오류 메시지가 길어 구분하기 어렵습니다). */
+    const allowStep = async (label, promise) => {
+        try {
+            await ok(promise);
+        } catch (error) {
+            throw new Error(`[허용 실패] ${label}: ${String((error && error.message) || error)}`);
+        }
+    };
+    const denyStep = async (label, promise) => {
+        try {
+            await denied(promise);
+        } catch (error) {
+            throw new Error(`[거부 실패] ${label}: ${String((error && error.message) || error)}`);
+        }
+    };
+
+    describe('게시판 좋아요 (posts · ships · notices · 댓글)', () => {
+        const postRef = (db) => doc(db, 'posts/p1');
+        const commentRef = (db) => doc(db, 'posts/p1/comments/c1');
+        const shipRef = (db) => doc(db, 'ships/s1');
+        const noticeRef = (db) => doc(db, 'notices/n1');
+        const seedBoard = async () => seed(async (db) => {
+            await setDoc(doc(db, 'posts/p1'), {
+                nick: '라싱반장', title: '제목', content: '내용', password: SHA,
+                authorUid: 'worker-a', likedBy: { 'worker-a': true }
+            });
+            await setDoc(doc(db, 'posts/p1/comments/c1'), {
+                name: '익명', text: '댓글', password: SHA, authorUid: 'worker-a',
+                likedBy: { 'worker-a': true }
+            });
+            // 자기 좋아요 하나만 들어 있는 댓글 (마지막 좋아요 취소 시나리오용)
+            await setDoc(doc(db, 'posts/p1/comments/c2'), {
+                name: '익명', text: '댓글2', password: SHA, authorUid: 'worker-a',
+                likedBy: { 'stranger-uid': true }
+            });
+            await setDoc(doc(db, 'ships/s1'), {
+                shipName: 'HMM ALGECIRAS', password: SHA, authorUid: 'worker-a', likedBy: { 'worker-a': true }
+            });
+            await setDoc(doc(db, 'notices/n1'), { title: '일반 공지', content: '내용', likedBy: { 'worker-a': true } });
+        });
+
+        test('누구나 자기 UID 키로 좋아요를 켜고 끌 수 있다 (중복 좋아요는 1회만)', async () => {
+            await seedBoard();
+            // 새 좋아요 (필드가 없는 문서에도 생성된다)
+            await allowStep('게시글 좋아요 추가', updateDoc(postRef(stranger()), { 'likedBy.stranger-uid': true }));
+            // 자기 좋아요 취소
+            await allowStep('게시글 좋아요 취소', updateDoc(postRef(stranger()), { 'likedBy.stranger-uid': deleteField() }));
+            // 남이 이미 누른 좋아요는 건드리지 않고 자기 것만 추가
+            await allowStep('게시글 좋아요 재추가', updateDoc(postRef(stranger()), { 'likedBy.stranger-uid': true }));
+            // 남의 키를 지우거나 남의 키로 덮어쓰는 것은 거부
+            await denyStep('남의 좋아요 키 삭제', updateDoc(postRef(stranger()), { 'likedBy.worker-a': deleteField() }));
+            await denyStep('남의 좋아요 키 값 변경', updateDoc(postRef(stranger()), { 'likedBy.worker-a': false }));
+            await denyStep('여러 키 동시 변경', updateDoc(postRef(stranger()), { 'likedBy.worker-a': true, 'likedBy.other': true }));
+        });
+
+        test('좋아요와 본문·비밀번호를 함께 바꾸는 요청은 거부된다', async () => {
+            await seedBoard();
+            await denyStep('좋아요+본문 동시 변경', updateDoc(postRef(stranger()), { 'likedBy.stranger-uid': true, content: '바꾼 내용' }));
+            await denyStep('좋아요+비밀번호 동시 변경', updateDoc(postRef(stranger()), { 'likedBy.stranger-uid': true, password: OTHER_SHA }));
+        });
+
+        test('댓글 좋아요도 같은 규칙을 따른다', async () => {
+            await seedBoard();
+            await allowStep('댓글 좋아요 추가', updateDoc(commentRef(stranger()), { 'likedBy.stranger-uid': true }));
+            await allowStep('댓글 좋아요 취소', updateDoc(commentRef(stranger()), { 'likedBy.stranger-uid': deleteField() }));
+            await denyStep('남의 댓글 좋아요 키 삭제', updateDoc(commentRef(stranger()), { 'likedBy.worker-a': deleteField() }));
+            await denyStep('댓글 내용+좋아요 동시 변경', updateDoc(commentRef(stranger()), { 'likedBy.stranger-uid': true, text: '바꾼 댓글' }));
+        });
+
+        test('마지막 좋아요를 취소하면 likedBy 맵이 빈 맵으로 남아 취소가 허용된다', async () => {
+            // 화면 코드는 likedBy.<uid> 키만 지웁니다 → 맵은 빈 맵으로 남고 필드 자체는 사라지지 않습니다.
+            // likedBy 필드까지 통째로 사라지면 incoming().likedBy 접근이 오류가 나므로 거부됩니다.
+            await seedBoard();
+            // c2 는 자기 좋아요 하나만 들어 있습니다 → 이걸 지우면 맵이 빈 맵이 됩니다.
+            await allowStep('마지막 좋아요 취소(빈 맵)', updateDoc(doc(stranger(), 'posts/p1/comments/c2'), { 'likedBy.stranger-uid': deleteField() }));
+        });
+
+        test('선박 도감과 공지사항에도 좋아요를 켜고 끌 수 있다', async () => {
+            await seedBoard();
+            await allowStep('선박 좋아요 추가', updateDoc(shipRef(stranger()), { 'likedBy.stranger-uid': true }));
+            await allowStep('선박 좋아요 취소', updateDoc(shipRef(stranger()), { 'likedBy.stranger-uid': deleteField() }));
+            await denyStep('남의 선박 좋아요 키 삭제', updateDoc(shipRef(stranger()), { 'likedBy.worker-a': deleteField() }));
+            await allowStep('공지 좋아요 추가', updateDoc(noticeRef(stranger()), { 'likedBy.stranger-uid': true }));
+            await allowStep('공지 좋아요 취소', updateDoc(noticeRef(stranger()), { 'likedBy.stranger-uid': deleteField() }));
+            await denyStep('남의 공지 좋아요 키 삭제', updateDoc(noticeRef(stranger()), { 'likedBy.worker-a': deleteField() }));
+        });
+    });
+
     describe('admins · settings (권한 상승 차단)', () => {
         test('스스로 관리자 문서를 만들어 권한을 얻을 수 없다', async () => {
             await seed(async () => {});
@@ -559,6 +647,18 @@ if (!EMULATOR_AVAILABLE) {
         test('다른 사용자는 남의 항목 답글 목록을 읽을 수 없다', async () => {
             await seedItemWithReply();
             await denied(getDocs(collection(stranger(), `want_board/${ITEM_ID}/replies`)));
+        });
+
+        test('답글 좋아요는 그 피드백을 쓴 작성자만 자기 UID 키로 바꿀 수 있다', async () => {
+            await seedItemWithReply();
+            const reply = (db) => doc(db, `want_board/${ITEM_ID}/replies/r1`);
+            // likedBy 키는 로그인한 사용자의 UID(작성자 uid)와 같아야 합니다.
+            await allowStep('답글 좋아요 추가', updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: true }));
+            await allowStep('답글 좋아요 취소', updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: deleteField() }));
+            // 다른 사용자는 남의 피드백 답글에 좋아요를 붙일 수 없습니다.
+            await denyStep('남의 피드백 답글 좋아요', updateDoc(reply(stranger()), { 'likedBy.stranger-uid': true }));
+            // 작성자도 답글 내용을 위조할 수 없습니다(좋아요와 함께 바꿔도 거부).
+            await denyStep('답글 내용+좋아요 동시 변경', updateDoc(reply(worker(AUTHOR)), { [`likedBy.${AUTHOR}`]: true, text: '위조' }));
         });
     });
 
