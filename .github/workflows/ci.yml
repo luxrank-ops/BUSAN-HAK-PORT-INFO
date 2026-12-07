@@ -72,6 +72,8 @@ jobs:
               grep -B2 -A12 -E "^ +not ok" /tmp/rules.log | grep -vE "^\s*$" | head -30
               grep -A3 -E "^ +error:" /tmp/rules.log | grep -v "did not finish before its parent" | head -10
               grep -E "\[규칙테스트\]" /tmp/rules.log | head -3
+              # 에뮬레이터 기동 실패 · 규칙 컴파일 오류는 그대로 읽히지 않으므로 원문을 남깁니다.
+              grep -iE "error|exception|failed|invalid|could not|unable" /tmp/rules.log | head -20
             } | while IFS= read -r line; do
               echo "::error::${line//$'\r'/}"
             done
