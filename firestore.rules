@@ -228,7 +228,8 @@ service cloud.firestore {
     // ---------------------------------------------------------
     // 4. visitor_stats Collection
     //    - 읽기: 인증된 세션 허용
-    //    - 쓰기(create/update): count 및 unique는 감소 불가(증가만 허용), 삭제(delete) 완전 금지
+    //    - 쓰기: 서버 Admin SDK(/api/visit · /api/app-events) 전용 — 클라이언트 직접 쓰기 차단 (2026-12-07)
+    //      (예전 클라이언트 집계용 isValidVisitorStatWrite() 는 참고용으로만 남깁니다)
     // ---------------------------------------------------------
     function isValidVisitorStatWrite() {
       return (!('count' in incoming()) || (
@@ -246,8 +247,13 @@ service cloud.firestore {
     match /visitor_stats/{statId} {
       allow get: if isSignedIn() && isValidId(statId);
       allow list: if false;
-      allow create, update: if isSignedIn() && isValidId(statId) && isValidVisitorStatWrite();
+      allow create, update: if false;
       allow delete: if false;
+    }
+
+    // system_status: 자동화 실행 기록(/api/health 판단용) — 서버 Admin SDK 전용
+    match /system_status/{docId} {
+      allow read, write: if false;
     }
 
     // ---------------------------------------------------------

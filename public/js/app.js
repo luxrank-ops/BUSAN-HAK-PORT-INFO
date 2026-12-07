@@ -697,7 +697,9 @@ async function verifyAdmin(forcePrompt = false) {
     alert("⚠️ 비밀번호가 틀렸습니다.");
     return false;
 }
-function getVisitorDateKey(date = new Date()) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; }
+// 방문 집계 날짜·시간대는 기기 시간대와 무관하게 항상 한국시간(KST) 기준입니다 (서버 /api 집계와 일치, 2026-12-07).
+function toKstShiftedDate(date) { const t = date && typeof date.getTime === "function" ? date.getTime() : Date.now(); return new Date((Number.isFinite(t) ? t : Date.now()) + 9 * 60 * 60 * 1000); }
+function getVisitorDateKey(date = new Date()) { const k = toKstShiftedDate(date); return `${k.getUTCFullYear()}-${String(k.getUTCMonth() + 1).padStart(2, "0")}-${String(k.getUTCDate()).padStart(2, "0")}`; }
 function detectVisitorDeviceKey() {
     const ua = navigator.userAgent || "";
     if (/android/i.test(ua)) return "android";
@@ -705,23 +707,53 @@ function detectVisitorDeviceKey() {
     return "desktop";
 }
 function detectVisitorHourSlot(date = new Date()) {
-    const h = date.getHours();
+    const h = toKstShiftedDate(date).getUTCHours();
     if (h < 6) return "h00_06";
     if (h < 12) return "h06_12";
     if (h < 18) return "h12_18";
     return "h18_24";
 }
-function trackAppEvent(category, key) {
-    if (!category || !key || typeof db === "undefined") return;
+/* 📊 이용 통계 이벤트 묶음 전송 (2026-12-07)
+   클릭마다 total·daily 문서를 즉시 쓰면 (1) 문서당 초당 쓰기 한도에 걸려 방문자 집계 트랜잭션이
+   실패하고 (2) 방문자 배지를 실시간 구독 중인 모든 사용자에게 읽기가 그만큼 더 청구됩니다.
+   → 이벤트를 메모리에 모았다가 30초마다 / 화면을 떠날 때 한 번에 increment(n) 으로 씁니다(합계 동일). */
+const APP_EVENT_FLUSH_MS = 30000;
+let pendingAppEvents = {};
+let pendingAppEventCount = 0;
+let appEventFlushTimer = null;
+function flushAppEvents() {
+    if (appEventFlushTimer) { clearTimeout(appEventFlushTimer); appEventFlushTimer = null; }
+    if (!pendingAppEventCount) return;
+    const batchEvents = pendingAppEvents;
+    pendingAppEvents = {};
+    pendingAppEventCount = 0;
+    // 집계는 서버(/api/app-events, Admin SDK)가 합니다 — 보안 규칙이 visitor_stats 직접 쓰기를 막습니다(2026-12-07).
+    // keepalive 로 화면을 떠나는 순간(pagehide)에도 전송이 이어집니다.
     try {
-        const dateKey = getVisitorDateKey();
-        const inc = firebase.firestore.FieldValue.increment(1);
-        const ts = firebase.firestore.FieldValue.serverTimestamp();
-        const payload = { [category]: { [key]: inc }, updatedAt: ts };
-        db.collection("visitor_stats").doc("total").set(payload, { merge: true }).catch(() => {});
-        db.collection("visitor_stats").doc(`daily-${dateKey}`).set({ date: dateKey, ...payload }, { merge: true }).catch(() => {});
+        fetch("/api/app-events", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ events: batchEvents }),
+            keepalive: true
+        }).catch(() => {});
     } catch (e) {}
 }
+function trackAppEvent(category, key) {
+    if (!category || !key) return;
+    try {
+        const cat = String(category);
+        const k = String(key);
+        if (!pendingAppEvents[cat]) pendingAppEvents[cat] = {};
+        pendingAppEvents[cat][k] = (pendingAppEvents[cat][k] || 0) + 1;
+        pendingAppEventCount += 1;
+        if (pendingAppEventCount >= 50) { flushAppEvents(); return; }
+        if (!appEventFlushTimer) appEventFlushTimer = setTimeout(flushAppEvents, APP_EVENT_FLUSH_MS);
+    } catch (e) {}
+}
+try {
+    window.addEventListener("pagehide", flushAppEvents);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushAppEvents(); });
+} catch (e) {}
 const STATS_BLOCK_META = [
     { id: "wage-card", label: "🧮 임금계산기", color: "#2563eb" },
     { id: "log-card", label: "📅 근무일지", color: "#059669" },
@@ -845,60 +877,28 @@ function trackVisitorSession() {
     } catch (e) {}
 
     const devKey = detectVisitorDeviceKey();
-    const hourKey = detectVisitorHourSlot(now);
-    const totalRef = db.collection("visitor_stats").doc("total");
-    const dailyRef = db.collection("visitor_stats").doc(`daily-${dateKey}`);
-    const inc = firebase.firestore.FieldValue.increment(1);
-    const ts = firebase.firestore.FieldValue.serverTimestamp();
+    let serverTotal = NaN;
 
+    // 방문 집계는 서버(/api/visit, Admin SDK 트랜잭션)가 합니다 — 클라이언트의 visitor_stats 직접 쓰기는
+    // 보안 규칙에서 막혀 있습니다(2026-12-07). 응답의 누적 수로 이벤트 배에 바로 알립니다.
     visitorCountPromise = (async () => {
-        await ensureAnonymousAuth();
-        return db.runTransaction(async transaction => {
-            const totalSnapshot = await transaction.get(totalRef);
-            const dailySnapshot = await transaction.get(dailyRef);
-            const totalData = totalSnapshot.exists ? (totalSnapshot.data() || {}) : {};
-            const dailyData = dailySnapshot.exists ? (dailySnapshot.data() || {}) : {};
-            const totalCount = Number(totalData.count) || 0;
-            const dailyCount = Number(dailyData.count) || 0;
-            const totalUnique = Number(totalData.unique) || 0;
-            const dailyUnique = Number(dailyData.unique) || 0;
-
-            const totalPayload = {
-                count: totalCount + 1,
-                devices: { [devKey]: inc },
-                hours: { [hourKey]: inc },
-                updatedAt: ts
-            };
-            if (isNewEverUnique) {
-                totalPayload.unique = totalUnique + 1;
-            } else if (typeof totalData.unique === "undefined" && isNewDailyUnique) {
-                totalPayload.unique = totalUnique + 1;
-            }
-
-            const dailyPayload = {
-                date: dateKey,
-                count: dailyCount + 1,
-                unique: isNewDailyUnique ? (dailyUnique + 1) : Math.max(dailyUnique, 1),
-                devices: { [devKey]: inc },
-                hours: { [hourKey]: inc },
-                updatedAt: ts
-            };
-
-            transaction.set(totalRef, totalPayload, { merge: true });
-            transaction.set(dailyRef, dailyPayload, { merge: true });
+        const resp = await fetchPortApiJson("/api/visit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device: devKey, newDailyUnique: isNewDailyUnique, newEverUnique: isNewEverUnique })
         });
+        if (!resp || resp.status !== 200 || !resp.data || resp.data.ok !== true) {
+            throw new Error(`visit_api_${resp ? resp.status : 0}`);
+        }
+        serverTotal = Number(resp.data.total);
     })().then(async () => {
         if (canStoreSession) sessionStorage.setItem(sessionKey, dateKey);
         try {
             if (isNewDailyUnique) localStorage.setItem(uniqueDailyKey, dateKey);
             if (isNewEverUnique) localStorage.setItem(uniqueEverKey, "1");
         } catch (e) {}
-        // 새 방문이 집계된 뒤의 누적 수를 한 번 읽어 이벤트 배(10,000 목표)에 알려 줍니다.
-        try {
-            const snapshot = await totalRef.get();
-            const total = snapshot && snapshot.exists ? Number((snapshot.data() || {}).count) : NaN;
-            if (Number.isFinite(total)) broadcastHakportVisitorTotal(total);
-        } catch (e) {}
+        // 서버가 돌려준 집계 후 누적 수를 이벤트 배(10,000 목표)에 알려 줍니다(추가 읽기 없음).
+        if (Number.isFinite(serverTotal)) broadcastHakportVisitorTotal(serverTotal);
     }).catch(error => {
         if (canStoreSession) sessionStorage.removeItem(sessionKey);
         console.warn("방문자 수 집계 오류:", error);
@@ -1035,7 +1035,11 @@ if (document.readyState === "loading") {
 
 async function fallbackLoadVisitorBadgeFromServer() {
     try {
-        const resp = await fetchPortApiJson("/api/analytics-summary");
+        // 배지에는 문서 2개만 읽는 가벼운 엔드포인트를 씁니다(전체 통계 요약은 선박·게시글·근무일지 전체를 읽음).
+        let resp = await fetchPortApiJson("/api/visitor-badge");
+        if (!(resp && resp.status === 200 && resp.data && resp.data.ok && resp.data.summary)) {
+            resp = await fetchPortApiJson("/api/analytics-summary");
+        }
         if (resp && resp.status === 200 && resp.data && resp.data.ok && resp.data.summary) {
             if (todayVisitorBadgeUnsub && latestVisitorUpdatedAt) return; // 실시간 값이 이미 도착함
             renderTotalVisitorBadgeValue(resp.data.summary.totalVisitors, null);

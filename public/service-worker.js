@@ -3,7 +3,7 @@
 // 사유 소프트웨어입니다. 저작권자의 사전 서면 동의 없이 복제·배포·수정·2차적 저작물 작성·
 // 역분석·디컴파일을 할 수 없습니다. 자세한 내용은 저장소의 LICENSE 파일을 참고하세요.
 // ============================================================================
-const CACHE_VERSION = "busan-hak-port-v2027.132";
+const CACHE_VERSION = "busan-hak-port-v2027.134";
 // 실제로 화면에 로드되는 자산만 프리캐시합니다 (A-3).
 // A-1 (2026-10-17): index.html 의 인라인 스타일·스크립트를 외부 파일(css/app.css + js/*) 로
 // 분리했습니다. ?v= 버전 쿼리와 server.ts 의 immutable 헤더가 함께 작용해 변경이 없으면
@@ -12,29 +12,31 @@ const CACHE_VERSION = "busan-hak-port-v2027.132";
 // (scripts/app-split.test.mjs 가 검증합니다.)
 // 아이콘 512px(509KB)는 매니페스트가 필요할 때 브라우저가 요청하고, 그때 아래
 // 정적 자산 캐시 규칙(cache-first + 백그라운드 갱신)이 자동으로 채웁니다.
+// 화면(HTML) 요청이 이 시간 안에 오지 않으면 캐시된 화면을 먼저 보여 줍니다.
+const NAV_TIMEOUT_MS = 4000;
 const STATIC_PRECACHE_ASSETS = [
   "/",
   "/index.html",
   "/manifest.json",
   "/favicon.ico",
   "/icon-192.png",
-  "/css/app.css?v=2027.132",
-  "/js/notifications.js?v=2027.132",
-  "/js/legacy-cutover.js?v=2027.132",
-  "/js/board-likes.js?v=2027.132",
-  "/js/app.js?v=2027.132",
-  "/js/roster-engine.js?v=2027.132",
-  "/js/leader-access.js?v=2027.132",
-  "/js/ships-board.js?v=2027.132",
-  "/js/tab-views.js?v=2027.132",
-  "/js/terminal-as.js?v=2027.132",
-  "/js/want-board.js?v=2027.132",
-  "/js/domain-migration.js?v=2027.132",
-  "/js/overlay-guard.js?v=2027.132",
-  "/js/rain-float.js?v=2027.132",
-  "/js/nan-work-alert.js?v=2027.132",
-  "/js/event-ship.js?v=2027.132",
-  "/css/event-ship.css?v=2027.132"
+  "/css/app.css?v=2027.134",
+  "/js/notifications.js?v=2027.134",
+  "/js/legacy-cutover.js?v=2027.134",
+  "/js/board-likes.js?v=2027.134",
+  "/js/app.js?v=2027.134",
+  "/js/roster-engine.js?v=2027.134",
+  "/js/leader-access.js?v=2027.134",
+  "/js/ships-board.js?v=2027.134",
+  "/js/tab-views.js?v=2027.134",
+  "/js/terminal-as.js?v=2027.134",
+  "/js/want-board.js?v=2027.134",
+  "/js/domain-migration.js?v=2027.134",
+  "/js/overlay-guard.js?v=2027.134",
+  "/js/rain-float.js?v=2027.134",
+  "/js/nan-work-alert.js?v=2027.134",
+  "/js/event-ship.js?v=2027.134",
+  "/css/event-ship.css?v=2027.134"
 ];
 
 self.addEventListener("install", (event) => {
@@ -89,28 +91,46 @@ self.addEventListener("fetch", (event) => {
 
   // 1) Navigation requests (HTML) & PWA manifest.json: Network-First with Offline Cache Fallback
   if (req.mode === "navigate" || url.pathname === "/" || url.pathname.endsWith(".html") || url.pathname === "/manifest.json") {
+    // 2026-12-07: (1) 응답 본문을 put 하기 전에 복제본을 모두 만들어 "body already used" 오류를 막고
+    // (2) 부두처럼 신호가 약한 곳에서 화면이 하얗게 멈추지 않도록, 네트워크가 NAV_TIMEOUT_MS 안에
+    //     답하지 않으면 캐시된 화면을 먼저 보여 줍니다(네트워크 응답은 뒤에서 캐시를 갱신).
+    const lookupCached = async () =>
+      (await caches.match(req)) ||
+      (url.pathname === "/manifest.json"
+        ? null
+        : (await caches.match("/index.html")) || (await caches.match("/")));
+    const networkPromise = fetch(req).then((networkRes) => {
+      if (networkRes && networkRes.ok) {
+        const copy = networkRes.clone();
+        const indexCopy =
+          url.pathname === "/" || url.pathname === "/index.html" ? networkRes.clone() : null;
+        event.waitUntil(
+          caches.open(CACHE_VERSION).then((cache) =>
+            Promise.all([
+              cache.put(req, copy),
+              indexCopy ? cache.put("/index.html", indexCopy) : null
+            ])
+          ).catch(() => {})
+        );
+      }
+      return networkRes;
+    });
     event.respondWith(
-      fetch(req)
-        .then((networkRes) => {
-          if (networkRes && networkRes.ok) {
-            const copy = networkRes.clone();
-            caches.open(CACHE_VERSION).then((cache) => {
-              cache.put(req, copy);
-              if (url.pathname === "/" || url.pathname === "/index.html") {
-                cache.put("/index.html", copy.clone());
-              }
-            });
-          }
-          return networkRes;
-        })
-        .catch(async () => {
-          const cached =
-            (await caches.match(req)) ||
-            (url.pathname === "/manifest.json"
-              ? null
-              : (await caches.match("/index.html")) || (await caches.match("/")));
-          return cached || Response.error();
-        })
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (res) => { if (!settled && res) { settled = true; resolve(res); } };
+        const timer = setTimeout(async () => {
+          const cached = await lookupCached();
+          if (cached) finish(cached);
+        }, NAV_TIMEOUT_MS);
+        networkPromise
+          .then((res) => { clearTimeout(timer); finish(res); })
+          .catch(async () => {
+            clearTimeout(timer);
+            const cached = await lookupCached();
+            if (!settled) { settled = true; resolve(cached || Response.error()); }
+          });
+      })
     );
     return;
   }
@@ -130,6 +150,10 @@ self.addEventListener("fetch", (event) => {
   if (isSameOriginStatic || isTrustedStaticCdn) {
     event.respondWith(
       caches.match(req).then((cachedRes) => {
+        // ?v= 버전이 붙은 같은 출처 자산은 내용이 바뀌지 않으므로(immutable) 캐시가 있으면 재요청하지 않습니다.
+        if (cachedRes && url.origin === self.location.origin && url.searchParams.has("v")) {
+          return cachedRes;
+        }
         const fetchPromise = fetch(req)
           .then((networkRes) => {
             if (networkRes && (networkRes.ok || networkRes.type === "opaque")) {

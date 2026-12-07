@@ -321,6 +321,18 @@ test('/api/analytics-summary 는 개인 식별 정보(PII) 없이 전체 집계 
     assert.equal(data.dailyDocsByDate[todayKey].count, 47);
 });
 
+test('/api/visitor-badge 는 visitor_stats 문서 2개만으로 오늘(KST)·누적 방문 수를 가볍게 반환한다', async () => {
+    const res = await fetch(`${baseUrl}/api/visitor-badge`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.dateKey, todayKey);
+    assert.equal(data.summary.totalVisitors, 1542);
+    assert.equal(data.summary.todayVisitors, 47);
+    assert.equal(data.summary.todayUnique, 29);
+    assert.equal(JSON.stringify(data).includes('홍길동'), false);
+});
+
 test('클라이언트 app.js 는 익명 인증 비활성/권한 거부 환경에서도 서버 세션·통계 API를 통해 0명/0건 없이 복구된다', async () => {
     const appJs = readAppFile('public/js/app.js');
     const storageMap = new Map();

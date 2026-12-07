@@ -1,0 +1,55 @@
+name: Firestore 주간 관리형 내보내기 (GCS)
+
+# 앱 내부 JSON 백업(/api/cron/weekly-backup, Cloudflare Cron 일요일 00:00 UTC)과 별개로,
+# Firestore 관리형 내보내기(gcloud firestore export)를 GCS 버킷에 남깁니다.
+# 관리형 내보내기는 `gcloud firestore import` 로 그대로 복원할 수 있습니다.
+#
+# 필요한 시크릿 (Settings → Secrets and variables → Actions) — 값은 저장소에 넣지 마세요.
+#   GCP_SA_KEY_JSON          : 서비스 계정 키 JSON 전체
+#                              (권한: Cloud Datastore Import Export Admin + 버킷 Storage Object Admin)
+#   FIRESTORE_EXPORT_BUCKET  : 내보낼 버킷 이름 (예: gs:// 없이 my-backup-bucket)
+# 시크릿이 없으면 경고만 남기고 성공 종료합니다(설정 전까지 알림 소음 방지).
+
+on:
+  schedule:
+    - cron: '30 0 * * SUN' # 매주 일요일 00:30 UTC = 09:30 KST
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firestore-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: gcloud firestore export
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROJECT_ID: busan-hak-port
+      HAS_KEY: ${{ secrets.GCP_SA_KEY_JSON != '' && secrets.FIRESTORE_EXPORT_BUCKET != '' }}
+    steps:
+      - name: 시크릿 확인
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::GCP_SA_KEY_JSON / FIRESTORE_EXPORT_BUCKET 시크릿 미등록 — 내보내기를 건너뜁니다."
+
+      - name: Google Cloud 인증
+        if: env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_JSON }}
+
+      - name: gcloud 설치
+        if: env.HAS_KEY == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: 내보내기 실행
+        if: env.HAS_KEY == 'true'
+        env:
+          BUCKET: ${{ secrets.FIRESTORE_EXPORT_BUCKET }}
+        run: |
+          stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+          gcloud firestore export "gs://${BUCKET}/firestore-exports/${stamp}" --project="$PROJECT_ID" --async=false
+          echo "내보내기 완료: firestore-exports/${stamp}" >> "$GITHUB_STEP_SUMMARY"
