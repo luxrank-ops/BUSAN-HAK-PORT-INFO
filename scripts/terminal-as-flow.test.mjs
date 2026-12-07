@@ -689,6 +689,27 @@ test('다른 사용자가 쓴 글에는 수정·삭제 버튼이 뜨지 않고, 
     assert.equal(JSON.parse(offlineHarness.storage.get('hakportTerminalAsLocalV1') || '[]').length, 0);
 });
 
+test('게시글 좋아요는 0부터 숫자로 보이고 클릭 즉시 1로 갱신되어 저장된다', async () => {
+    const harness = makeHarness({ uid: 'colleague-8', isAdmin: false });
+    harness.db.docs.set('req-like-zero', {
+        terminalId: 'hjnc', terminalLabel: '한진(HJNC)', type: 'as',
+        title: '브레이크 점검', content: '브레이크가 밀립니다', author: '한진***',
+        authorUid: 'author-1', status: 'received', likedBy: {}, imageUrls: [], createdAtMs: Date.now()
+    });
+    harness.db.emit();
+
+    findButtons(harness.el('tasFeed'), node => node.className === 'tas-row-title-btn')[0].dispatchEvent({ type: 'click' });
+    let likeBtn = findButtons(harness.el('tasFeed'), node => String(node.className).includes('tas-like-btn'))[0];
+    assert.match(collectText(likeBtn), /좋아요 0/);
+
+    likeBtn.dispatchEvent({ type: 'click' });
+    await harness.tick();
+    likeBtn = findButtons(harness.el('tasFeed'), node => String(node.className).includes('tas-like-btn'))[0];
+    assert.match(collectText(likeBtn), /좋아요 1/);
+    assert.deepEqual(harness.db.docs.get('req-like-zero').likedBy, { 'colleague-8': true });
+    assert.match(collectText(harness.el('tasFeed')), /❤️ 1/);
+});
+
 test('누구나 비밀번호 없이 제목 클릭 후 조치 완료 버튼을 눌러 조치완료 상태로 바꾸고 게시글 좋아요를 누를 수 있다', async () => {
     const harness = makeHarness({ uid: 'colleague-7', isAdmin: false });
     harness.db.docs.set('req-1', {

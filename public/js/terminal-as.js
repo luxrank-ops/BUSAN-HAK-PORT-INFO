@@ -1111,7 +1111,7 @@
                 const cLikeBtn = el(
                     'button',
                     'tas-comment-like-btn' + (cLiked ? ' is-liked' : ''),
-                    cLikeCount ? `❤️ 좋아요 ${cLikeCount}` : '🤍 좋아요'
+                    `${cLiked ? '❤️' : '🤍'} 좋아요 ${cLikeCount}`
                 );
                 cLikeBtn.setAttribute('type', 'button');
                 cLikeBtn.setAttribute('aria-pressed', cLiked ? 'true' : 'false');
@@ -1305,7 +1305,7 @@
         const likeBtn = el(
             'button',
             'tas-like-btn' + (postLiked ? ' is-liked' : ''),
-            postLikes ? `❤️ 좋아요 ${postLikes}` : '🤍 좋아요'
+            `${postLiked ? '❤️' : '🤍'} 좋아요 ${postLikes}`
         );
         likeBtn.setAttribute('type', 'button');
         likeBtn.setAttribute('aria-pressed', postLiked ? 'true' : 'false');
@@ -1474,9 +1474,7 @@
                 titleBtn.appendChild(el('span', 'tas-row-pill', `💬 ${cCount}`));
             }
             const postLikes = countLikes(entry.likedBy);
-            if (postLikes > 0) {
-                titleBtn.appendChild(el('span', 'tas-row-pill is-like', `❤️ ${postLikes}`));
-            }
+            titleBtn.appendChild(el('span', 'tas-row-pill is-like', `${postLikes > 0 ? '❤️' : '🤍'} ${postLikes}`));
             const rowViews = Math.max(0, Number(entry.views) || 0);
             const viewPill = el('span', 'tas-row-pill is-view', `👁️ ${rowViews.toLocaleString()}`);
             viewPill.setAttribute('title', `조회수 ${rowViews.toLocaleString()}회 (중복 조회 포함)`);
@@ -1634,8 +1632,7 @@
             const patch = nextLiked
                 ? { [`likedBy.${uid}`]: true }
                 : { [`likedBy.${uid}`]: fieldDelete() };
-            await withTimeout(store.collection(COLLECTION).doc(entry.id).update(patch), AS_DOC_WRITE_TIMEOUT_MS, 'write')
-                .catch(error => { if (!String(error && error.message || '').startsWith('timeout:')) throw error; });
+            await withTimeout(store.collection(COLLECTION).doc(entry.id).update(patch), AS_DOC_WRITE_TIMEOUT_MS, 'write');
             setStatus('', 'neutral');
         } catch (error) {
             try { console.warn('터미널 A/S 좋아요 실패:', error); } catch (_) {}
