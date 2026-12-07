@@ -32,18 +32,18 @@ test('방문 집계 날짜·시간대 키는 기기 시간대와 무관하게 KS
     assert.equal(ctx.detectVisitorHourSlot(new Date(Date.UTC(2026, 11, 7, 9, 0))), 'h18_24');
 });
 
-test('trackAppEvent 는 클릭마다 쓰지 않고 모아서 increment(n) 으로 한 번에 쓴다', () => {
+test('trackAppEvent 는 클릭마다 보내지 않고 모아서 /api/app-events 로 한 번에 보낸다 (서버 집계, 2026-12-07)', () => {
     const app = readAppFile('public/js/app.js');
     const block = app.slice(app.indexOf('const APP_EVENT_FLUSH_MS'), app.indexOf('const STATS_BLOCK_META'));
-    const writes = [];
+    const posts = [];
     let timers = 0;
     const ctx = {
-        db: { collection: (c) => ({ doc: (id) => ({ set: (payload) => { writes.push({ id, payload }); return Promise.resolve(); } }) }) },
-        firebase: { firestore: { FieldValue: { increment: (n) => ({ inc: n }), serverTimestamp: () => 'ts' } } },
+        fetch: (url, opts) => { posts.push({ url, opts }); return Promise.resolve({}); },
         setTimeout: () => { timers += 1; return 1; },
         clearTimeout: () => {},
         window: { addEventListener() {} },
         document: { addEventListener() {}, visibilityState: 'visible' },
+        JSON,
         Date
     };
     vm.createContext(ctx);
@@ -51,15 +51,16 @@ test('trackAppEvent 는 클릭마다 쓰지 않고 모아서 increment(n) 으로
     ctx.trackAppEvent('blocks', 'wage-card');
     ctx.trackAppEvent('blocks', 'wage-card');
     ctx.trackAppEvent('terminals', 'hjnc');
-    assert.equal(writes.length, 0, '즉시 쓰지 않아야 합니다');
+    assert.equal(posts.length, 0, '즉시 보내지 않아야 합니다');
     assert.equal(timers, 1, '타이머는 한 번만 잡습니다');
     ctx.flushAppEvents();
-    assert.equal(writes.length, 2, 'total · daily 문서에 한 번씩');
-    const total = writes.find(w => w.id === 'total').payload;
-    assert.deepEqual(JSON.parse(JSON.stringify(total.blocks)), { 'wage-card': { inc: 2 } });
-    assert.deepEqual(JSON.parse(JSON.stringify(total.terminals)), { hjnc: { inc: 1 } });
+    assert.equal(posts.length, 1, '묶음 한 번');
+    assert.equal(posts[0].url, '/api/app-events');
+    assert.equal(posts[0].opts.keepalive, true);
+    const body = JSON.parse(posts[0].opts.body);
+    assert.deepEqual(body.events, { blocks: { 'wage-card': 2 }, terminals: { hjnc: 1 } });
     ctx.flushAppEvents();
-    assert.equal(writes.length, 2, '빈 묶음은 쓰지 않습니다');
+    assert.equal(posts.length, 1, '빈 묶음은 보내지 않습니다');
 });
 
 test('방문자 배지 폴백은 경량 /api/visitor-badge 를 먼저 쓴다', () => {

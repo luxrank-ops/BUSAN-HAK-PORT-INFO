@@ -384,6 +384,28 @@ if (!EMULATOR_AVAILABLE) {
         });
     });
 
+    describe('visitor_stats · system_status (서버 전용 집계, 2026-12-07)', () => {
+        test('방문 통계는 읽을 수 있지만 클라이언트는 만들거나 올릴 수 없다(서버 /api/visit 전용)', async () => {
+            await seed(async (db) => {
+                await setDoc(doc(db, 'visitor_stats/total'), { count: 10, unique: 5 });
+            });
+            await ok(getDoc(doc(worker(), 'visitor_stats/total')));
+            await denied(setDoc(doc(worker(), 'visitor_stats/total'), { count: 11 }, { merge: true }));
+            await denied(updateDoc(doc(worker(), 'visitor_stats/total'), { count: 11 }));
+            await denied(setDoc(doc(stranger(), 'visitor_stats/daily-2026-12-07'), { date: '2026-12-07', count: 1 }));
+            await denied(deleteDoc(doc(admin(), 'visitor_stats/total')));
+            await denied(getDocs(collection(worker(), 'visitor_stats')));
+        });
+
+        test('자동화 실행 기록(system_status)은 클라이언트가 읽거나 쓸 수 없다', async () => {
+            await seed(async (db) => {
+                await setDoc(doc(db, 'system_status/automation'), { updatedAt: 'x' });
+            });
+            await denied(getDoc(doc(worker(), 'system_status/automation')));
+            await denied(setDoc(doc(admin(), 'system_status/automation'), { updatedAt: 'y' }));
+        });
+    });
+
     describe('admins · settings (권한 상승 차단)', () => {
         test('스스로 관리자 문서를 만들어 권한을 얻을 수 없다', async () => {
             await seed(async () => {});

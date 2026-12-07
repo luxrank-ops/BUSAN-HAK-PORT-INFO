@@ -3678,6 +3678,131 @@ if (process.env.NODE_ENV !== 'test' && !IS_VERCEL) {
 //    를 막습니다. /api/health·/api/cron/* (시크릿 보호) 는 예외입니다 — 크론·상태 점검이 계속 돌아야 합니다.
 app.use(createLegacyCutoverMiddleware());
 
+// ============================================================================
+// 🩺 자동화 실행 기록 영속화 (2026-12-07)
+// 서버리스(Workers·Vercel)는 요청마다 메모리가 초기화되므로 automationRuntimeStatus 만으로는
+// /api/health 가 "마지막 실행 시각"을 알 수 없습니다. 크론 응답 직전에 결과를 Firestore
+// system_status/automation 문서에 남기고, /api/health 는 그 문서를 읽어 지연 여부를 판단합니다.
+// ============================================================================
+export const AUTOMATION_TASK_PATHS: Record<string, string> = {
+  'hanjin-work-orders': 'hanjinWorkOrders',
+  'schedule-watch': 'scheduleWatcher',
+  'daily-cleanup': 'autoCleanup',
+  'weekly-backup': 'weeklyBackup',
+  'daily-inspection': 'dailyInspection',
+  'weekly-self-check': 'weeklySelfCheck'
+};
+/** 마지막 성공 후 이 시간이 지나면 stale(지연)로 봅니다. 주기 + 여유. */
+export const AUTOMATION_STALE_LIMIT_MS: Record<string, number> = {
+  hanjinWorkOrders: 30 * 60 * 1000,
+  scheduleWatcher: 3 * 60 * 60 * 1000,
+  autoCleanup: 26 * 60 * 60 * 1000,
+  dailyInspection: 26 * 60 * 60 * 1000,
+  weeklyBackup: 8 * 24 * 60 * 60 * 1000,
+  weeklySelfCheck: 8 * 24 * 60 * 60 * 1000
+};
+export const VISITOR_STATS_STALE_LIMIT_MS = 24 * 60 * 60 * 1000;
+
+export function automationTaskFromPath(pathname: string): string | null {
+  const m = /^\/api\/cron[-/]([a-z-]+)\/?$/.exec(String(pathname || ''));
+  return m ? AUTOMATION_TASK_PATHS[m[1]] || null : null;
+}
+
+export async function recordAutomationRun(task: string, ok: boolean, error?: unknown): Promise<void> {
+  const db = resolveServerFirestore();
+  if (!db) return;
+  const nowIso = new Date().toISOString();
+  const entry: Record<string, any> = { lastRunAt: nowIso };
+  if (ok) {
+    entry.lastSuccessAt = nowIso;
+    entry.lastError = null;
+  } else {
+    entry.lastError = String(error || 'failed').slice(0, 200);
+  }
+  try {
+    await db.collection('system_status').doc('automation').set({ [task]: entry, updatedAt: nowIso }, { merge: true });
+  } catch (err: any) {
+    console.warn('[HEALTH] 실행 기록 저장 실패(무시):', err?.message || err);
+  }
+}
+
+// 크론 응답(res.json) 직전에 실행 결과를 기록합니다 — 응답이 끝나기 전에 저장해야
+// 서버리스 인스턴스가 동결되어도 기록이 남습니다.
+app.use((req, res, next) => {
+  const task = automationTaskFromPath(req.path);
+  if (!task) return next();
+  const originalJson = res.json.bind(res);
+  (res as any).json = (body: any) => {
+    // 인증 실패(401/403)·잘못된 메소드(405)는 실제 실행이 아니므로 기록하지 않습니다(외부 호출로 쓰기 남발 방지).
+    if (res.statusCode === 401 || res.statusCode === 403 || res.statusCode === 405) return originalJson(body);
+    const ok = res.statusCode < 400 && !(body && body.ok === false);
+    recordAutomationRun(task, ok, body?.error).finally(() => originalJson(body));
+    return res;
+  };
+  next();
+});
+
+export function evaluateAutomationHealth(stored: Record<string, any>, visitorUpdatedAtMs: number | null, nowMs: number = Date.now()) {
+  const stale: string[] = [];
+  const failing: string[] = [];
+  // 배포 직후처럼 아직 한 번도 기록되지 않은 작업은 unknown 으로만 표시합니다(첫 실행 후 판단).
+  const unknown: string[] = [];
+  const tasks: Record<string, any> = {};
+  for (const [task, limit] of Object.entries(AUTOMATION_STALE_LIMIT_MS)) {
+    const e = (stored && typeof stored[task] === 'object' && stored[task]) || {};
+    const successMs = e.lastSuccessAt ? Date.parse(e.lastSuccessAt) : NaN;
+    const neverRecorded = !e.lastRunAt && !e.lastSuccessAt;
+    const isStale = !neverRecorded && (!Number.isFinite(successMs) || nowMs - successMs > limit);
+    if (neverRecorded) unknown.push(task);
+    if (isStale) stale.push(task);
+    if (e.lastError) failing.push(task);
+    tasks[task] = {
+      lastRunAt: e.lastRunAt || null,
+      lastSuccessAt: e.lastSuccessAt || null,
+      lastError: e.lastError || null,
+      staleLimitMinutes: Math.round(limit / 60000),
+      stale: isStale
+    };
+  }
+  const visitorStale = visitorUpdatedAtMs === null || nowMs - visitorUpdatedAtMs > VISITOR_STATS_STALE_LIMIT_MS;
+  return {
+    tasks,
+    stale,
+    failing,
+    unknown,
+    visitorStats: {
+      lastUpdatedAt: visitorUpdatedAtMs === null ? null : new Date(visitorUpdatedAtMs).toISOString(),
+      stale: visitorStale
+    }
+  };
+}
+
+const HEALTH_PERSISTED_CACHE_TTL_MS = 60 * 1000;
+let healthPersistedCache: { expiresAt: number; value: { stored: Record<string, any>; visitorUpdatedAtMs: number | null } | null } | null = null;
+
+async function loadPersistedHealth(): Promise<{ stored: Record<string, any>; visitorUpdatedAtMs: number | null } | null> {
+  if (process.env.NODE_ENV !== 'test' && healthPersistedCache && healthPersistedCache.expiresAt > Date.now()) {
+    return healthPersistedCache.value;
+  }
+  const db = resolveServerFirestore();
+  if (!db) return null;
+  try {
+    const [autoSnap, totalSnap] = await Promise.all([
+      db.collection('system_status').doc('automation').get(),
+      db.collection('visitor_stats').doc('total').get()
+    ]);
+    const stored = (autoSnap.exists ? autoSnap.data() : {}) || {};
+    const t: any = totalSnap.exists ? (totalSnap.data() || {}).updatedAt : null;
+    const ms = t && typeof t.toMillis === 'function' ? t.toMillis() : (typeof t === 'string' || typeof t === 'number') ? Date.parse(String(t)) || Number(t) : NaN;
+    const value = { stored, visitorUpdatedAtMs: Number.isFinite(ms) ? ms : null };
+    healthPersistedCache = { expiresAt: Date.now() + HEALTH_PERSISTED_CACHE_TTL_MS, value };
+    return value;
+  } catch (err: any) {
+    console.warn('[HEALTH] 영속 상태 읽기 실패:', err?.message || err);
+    return null;
+  }
+}
+
 // ⚡ A-7: 텍스트 응답 gzip 압축 (index.html 820KB → 약 175KB)
 // Cloudflare Workers 의 HTTP 계층이 이미 Accept-Encoding 협상·압축을 처리하므로,
 // Express compression() 을 그대로 두면 응답이 두 번 압축되어 브라우저가 디코딩하지 못합니다.
@@ -4279,12 +4404,18 @@ app.get('/api/emergency-unlock', (_req, res) => {
   res.status(405).json({ ok: false, error: 'method_not_allowed', hint: 'Use POST with {pin}' });
 });
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   const terminals = getTerminalHealthSummary();
   const isolatedCount = terminals.filter((t) => t.status === 'isolated').length;
+  // 자동화 판단은 메모리 값이 아니라 Firestore(system_status/automation)에 남긴 마지막 실행 기록으로 합니다.
+  const persisted = await loadPersistedHealth();
+  const automationHealth = persisted ? evaluateAutomationHealth(persisted.stored, persisted.visitorUpdatedAtMs) : null;
+  const terminalsDegraded = terminals.length > 0 && isolatedCount === terminals.length;
+  const automationDegraded = !automationHealth || automationHealth.stale.length > 0;
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
-    status: isolatedCount === terminals.length ? 'degraded' : 'healthy',
+    status: terminalsDegraded || automationDegraded ? 'degraded' : 'healthy',
     platform: PLATFORM_LABEL,
     uptimeSec: Math.round(process.uptime()),
     firebaseAdminInitialized: getApps().length > 0,
@@ -4294,6 +4425,7 @@ app.get('/api/health', (_req, res) => {
       readNotificationsDays: READ_NOTIFICATION_TTL_DAYS
     },
     terminals,
+    persistedAutomation: automationHealth || { error: 'persisted_status_unavailable' },
     automation: automationRuntimeStatus
   });
 });
@@ -4581,6 +4713,32 @@ app.get('/api/visitor-badge', async (_req, res) => {
   }
 });
 
+/**
+ * 💰 전체 문서를 읽지 않고 count() 집계 쿼리로 활성(미삭제) 문서 수를 구합니다 (2026-12-07).
+ * 집계 쿼리는 인덱스 항목 1,000개당 문서 읽기 1회로 과금되어, 컬렉션 전체 get() 대비 비용이 크게 줄어듭니다.
+ * active = 전체 - (deletedAt 이 null 이 아닌 문서). 미지원 환경(테스트 목)은 get() 으로 폴백합니다.
+ */
+async function getActiveCollectionCounts(colRef: any): Promise<{ total: number; active: number }> {
+  if (colRef && typeof colRef.count === 'function' && typeof colRef.where === 'function') {
+    try {
+      const [totalAgg, deletedAgg] = await Promise.all([
+        colRef.count().get(),
+        colRef.where('deletedAt', '!=', null).count().get()
+      ]);
+      const total = totalAgg?.data?.()?.count;
+      const deleted = deletedAgg?.data?.()?.count;
+      if (typeof total === 'number' && typeof deleted === 'number') {
+        return { total, active: Math.max(0, total - deleted) };
+      }
+    } catch {
+      // 폴백
+    }
+  }
+  const snap = await colRef.get();
+  const docs = snap?.docs || [];
+  return { total: Number(snap?.size ?? docs.length), active: docs.filter((d: any) => !d.data()?.deletedAt).length };
+}
+
 app.get('/api/analytics-summary', async (req, res) => {
   try {
     const bypassCache = process.env.NODE_ENV === 'test'
@@ -4615,20 +4773,20 @@ app.get('/api/analytics-summary', async (req, res) => {
     const [
       totalSnap,
       workersCount,
-      shipsSnap,
-      postsSnap,
+      shipsCounts,
+      postsCounts,
       noticesCount,
       archivesCount,
-      workLogsSnap,
+      workLogsCounts,
       ...dailySnaps
     ] = await Promise.all([
       db.collection('visitor_stats').doc('total').get(),
       getFastCollectionCount(db.collection('user_profiles')),
-      db.collection('ships').get(),
-      db.collection('posts').get(),
+      getActiveCollectionCounts(db.collection('ships')),
+      getActiveCollectionCounts(db.collection('posts')),
       getFastCollectionCount(db.collection('notices')),
       getFastCollectionCount(db.collection('archives')),
-      db.collection('work_logs').get(),
+      getActiveCollectionCounts(db.collection('work_logs')),
       ...dayKeys.map((dk) => db.collection('visitor_stats').doc(`daily-${dk.key}`).get())
     ]);
 
@@ -4661,9 +4819,6 @@ app.get('/api/analytics-summary', async (req, res) => {
     const weekTotal = dailyTrend.reduce((acc, item) => acc + item.count, 0);
     const weekUniqueSum = dailyTrend.reduce((acc, item) => acc + item.unique, 0);
 
-    const activeShips = shipsSnap.docs.filter((doc) => !doc.data().deletedAt);
-    const activePosts = postsSnap.docs.filter((doc) => !doc.data().deletedAt);
-    const activeWorkLogs = workLogsSnap.docs.filter((doc) => !doc.data().deletedAt);
 
     const responsePayload = {
       ok: true,
@@ -4694,12 +4849,12 @@ app.get('/api/analytics-summary', async (req, res) => {
       dailyTrend,
       collections: {
         workersCount,
-        shipsCount: activeShips.length,
-        postsCount: activePosts.length,
+        shipsCount: shipsCounts.active,
+        postsCount: postsCounts.active,
         noticesCount,
         archivesCount,
-        workLogsCount: activeWorkLogs.length,
-        totalWorkLogsRawCount: workLogsSnap.size
+        workLogsCount: workLogsCounts.active,
+        totalWorkLogsRawCount: workLogsCounts.total
       }
     };
 
@@ -5187,6 +5342,137 @@ const visitorLogsHandler = async (req: Request, res: Response) => {
 };
 
 app.post('/api/visitor-beacon', visitorBeaconHandler);
+
+// 📊 방문·이용 통계 서버 집계 (2026-12-07)
+// 클라이언트가 visitor_stats 문서를 직접 쓰면 누구나 숫자를 조작할 수 있어(규칙은 +5 상한뿐),
+// 집계는 서버(Admin SDK)만 하고 보안 규칙에서 클라이언트 쓰기를 막습니다.
+const VISIT_RATE_WINDOW_MS = 60 * 1000;
+const VISIT_RATE_MAX = 20;
+const visitRateBuckets = new Map<string, { start: number; count: number }>();
+function allowStatsWrite(ip: string): boolean {
+  const now = Date.now();
+  const b = visitRateBuckets.get(ip);
+  if (!b || now - b.start >= VISIT_RATE_WINDOW_MS) {
+    visitRateBuckets.set(ip, { start: now, count: 1 });
+    if (visitRateBuckets.size > 5000) visitRateBuckets.clear();
+    return true;
+  }
+  b.count += 1;
+  return b.count <= VISIT_RATE_MAX;
+}
+export function kstHourSlotFromMs(ms: number): string {
+  const h = new Date(ms + 9 * 60 * 60 * 1000).getUTCHours();
+  if (h < 6) return 'h00_06';
+  if (h < 12) return 'h06_12';
+  if (h < 18) return 'h12_18';
+  return 'h18_24';
+}
+export const APP_EVENT_CATEGORIES = ['blocks', 'terminals', 'actions'] as const;
+const APP_EVENT_KEY_RE = /^[A-Za-z0-9_-]{1,48}$/;
+/** 묶음 이벤트 {category:{key:n}} 를 검증·정규화합니다. 잘못된 항목은 버립니다. */
+export function sanitizeAppEvents(raw: unknown): Record<string, Record<string, number>> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const out: Record<string, Record<string, number>> = {};
+  let keys = 0;
+  for (const cat of APP_EVENT_CATEGORIES) {
+    const src = (raw as any)[cat];
+    if (!src || typeof src !== 'object') continue;
+    for (const [k, v] of Object.entries(src)) {
+      const n = Math.floor(Number(v));
+      if (!APP_EVENT_KEY_RE.test(k) || !Number.isFinite(n) || n < 1) continue;
+      if (++keys > 60) break;
+      (out[cat] ||= {})[k] = Math.min(n, 50);
+    }
+  }
+  return keys > 0 ? out : null;
+}
+
+app.post('/api/visit', async (req, res) => {
+  const ip = resolveVisitorRequestIp(req);
+  if (!allowStatsWrite(ip)) {
+    res.status(429).json({ ok: false, error: 'rate_limited' });
+    return;
+  }
+  const db = resolveServerFirestore();
+  if (!db) {
+    res.status(503).json({ ok: false, error: 'firebase_admin_not_initialized' });
+    return;
+  }
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+  const device = /^(android|ios|desktop)$/.test(String(body.device || '')) ? String(body.device) : deviceKeyFromUserAgent(ua);
+  const newDailyUnique = body.newDailyUnique === true;
+  const newEverUnique = body.newEverUnique === true;
+  const nowMs = Date.now();
+  const dateKey = kstDateKeyFromMs(nowMs);
+  const hourKey = kstHourSlotFromMs(nowMs);
+  try {
+    const totalRef = db.collection('visitor_stats').doc('total');
+    const dailyRef = db.collection('visitor_stats').doc(`daily-${dateKey}`);
+    const inc = FieldValue.increment(1);
+    const ts = FieldValue.serverTimestamp();
+    const total = await db.runTransaction(async (tx: any) => {
+      const [totalSnap, dailySnap] = [await tx.get(totalRef), await tx.get(dailyRef)];
+      const totalData = (totalSnap.exists ? totalSnap.data() : {}) || {};
+      const dailyData = (dailySnap.exists ? dailySnap.data() : {}) || {};
+      const totalCount = (Number(totalData.count) || 0) + 1;
+      const totalPayload: Record<string, any> = {
+        count: totalCount, devices: { [device]: inc }, hours: { [hourKey]: inc }, updatedAt: ts
+      };
+      if (newEverUnique || (typeof totalData.unique === 'undefined' && newDailyUnique)) {
+        totalPayload.unique = (Number(totalData.unique) || 0) + 1;
+      }
+      const dailyUnique = Number(dailyData.unique) || 0;
+      tx.set(totalRef, totalPayload, { merge: true });
+      tx.set(dailyRef, {
+        date: dateKey,
+        count: (Number(dailyData.count) || 0) + 1,
+        unique: newDailyUnique ? dailyUnique + 1 : Math.max(dailyUnique, 1),
+        devices: { [device]: inc }, hours: { [hourKey]: inc }, updatedAt: ts
+      }, { merge: true });
+      return totalCount;
+    });
+    visitorBadgeCache = null;
+    res.json({ ok: true, dateKey, total });
+  } catch (error: any) {
+    console.error('[VISIT] 집계 실패:', error?.message || error);
+    res.status(500).json({ ok: false, error: 'visit_record_failed' });
+  }
+});
+
+app.post('/api/app-events', async (req, res) => {
+  const ip = resolveVisitorRequestIp(req);
+  if (!allowStatsWrite(ip)) {
+    res.status(429).json({ ok: false, error: 'rate_limited' });
+    return;
+  }
+  const events = sanitizeAppEvents((req.body as any)?.events);
+  if (!events) {
+    res.status(400).json({ ok: false, error: 'invalid_events' });
+    return;
+  }
+  const db = resolveServerFirestore();
+  if (!db) {
+    res.status(503).json({ ok: false, error: 'firebase_admin_not_initialized' });
+    return;
+  }
+  try {
+    const dateKey = kstDateKeyFromMs(Date.now());
+    const payload: Record<string, any> = { updatedAt: FieldValue.serverTimestamp() };
+    for (const [cat, map] of Object.entries(events)) {
+      payload[cat] = {};
+      for (const [k, n] of Object.entries(map)) payload[cat][k] = FieldValue.increment(n);
+    }
+    await Promise.all([
+      db.collection('visitor_stats').doc('total').set(payload, { merge: true }),
+      db.collection('visitor_stats').doc(`daily-${dateKey}`).set({ date: dateKey, ...payload }, { merge: true })
+    ]);
+    res.json({ ok: true });
+  } catch (error: any) {
+    console.error('[APP-EVENTS] 집계 실패:', error?.message || error);
+    res.status(500).json({ ok: false, error: 'app_events_failed' });
+  }
+});
 app.get('/api/visitor-logs', visitorLogsHandler);
 
 // 📊 관리자 전용 통합 운영 통계 · 가입 근로자 계정 · 누적 근무일지 전체 조회 API

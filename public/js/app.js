@@ -723,26 +723,23 @@ let pendingAppEventCount = 0;
 let appEventFlushTimer = null;
 function flushAppEvents() {
     if (appEventFlushTimer) { clearTimeout(appEventFlushTimer); appEventFlushTimer = null; }
-    if (!pendingAppEventCount || typeof db === "undefined" || !db) return;
+    if (!pendingAppEventCount) return;
     const batchEvents = pendingAppEvents;
     pendingAppEvents = {};
     pendingAppEventCount = 0;
+    // 집계는 서버(/api/app-events, Admin SDK)가 합니다 — 보안 규칙이 visitor_stats 직접 쓰기를 막습니다(2026-12-07).
+    // keepalive 로 화면을 떠나는 순간(pagehide)에도 전송이 이어집니다.
     try {
-        const dateKey = getVisitorDateKey();
-        const FV = firebase.firestore.FieldValue;
-        const payload = { updatedAt: FV.serverTimestamp() };
-        Object.keys(batchEvents).forEach(category => {
-            payload[category] = {};
-            Object.keys(batchEvents[category]).forEach(key => {
-                payload[category][key] = FV.increment(batchEvents[category][key]);
-            });
-        });
-        db.collection("visitor_stats").doc("total").set(payload, { merge: true }).catch(() => {});
-        db.collection("visitor_stats").doc(`daily-${dateKey}`).set({ date: dateKey, ...payload }, { merge: true }).catch(() => {});
+        fetch("/api/app-events", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ events: batchEvents }),
+            keepalive: true
+        }).catch(() => {});
     } catch (e) {}
 }
 function trackAppEvent(category, key) {
-    if (!category || !key || typeof db === "undefined") return;
+    if (!category || !key) return;
     try {
         const cat = String(category);
         const k = String(key);
@@ -880,60 +877,28 @@ function trackVisitorSession() {
     } catch (e) {}
 
     const devKey = detectVisitorDeviceKey();
-    const hourKey = detectVisitorHourSlot(now);
-    const totalRef = db.collection("visitor_stats").doc("total");
-    const dailyRef = db.collection("visitor_stats").doc(`daily-${dateKey}`);
-    const inc = firebase.firestore.FieldValue.increment(1);
-    const ts = firebase.firestore.FieldValue.serverTimestamp();
+    let serverTotal = NaN;
 
+    // 방문 집계는 서버(/api/visit, Admin SDK 트랜잭션)가 합니다 — 클라이언트의 visitor_stats 직접 쓰기는
+    // 보안 규칙에서 막혀 있습니다(2026-12-07). 응답의 누적 수로 이벤트 배에 바로 알립니다.
     visitorCountPromise = (async () => {
-        await ensureAnonymousAuth();
-        return db.runTransaction(async transaction => {
-            const totalSnapshot = await transaction.get(totalRef);
-            const dailySnapshot = await transaction.get(dailyRef);
-            const totalData = totalSnapshot.exists ? (totalSnapshot.data() || {}) : {};
-            const dailyData = dailySnapshot.exists ? (dailySnapshot.data() || {}) : {};
-            const totalCount = Number(totalData.count) || 0;
-            const dailyCount = Number(dailyData.count) || 0;
-            const totalUnique = Number(totalData.unique) || 0;
-            const dailyUnique = Number(dailyData.unique) || 0;
-
-            const totalPayload = {
-                count: totalCount + 1,
-                devices: { [devKey]: inc },
-                hours: { [hourKey]: inc },
-                updatedAt: ts
-            };
-            if (isNewEverUnique) {
-                totalPayload.unique = totalUnique + 1;
-            } else if (typeof totalData.unique === "undefined" && isNewDailyUnique) {
-                totalPayload.unique = totalUnique + 1;
-            }
-
-            const dailyPayload = {
-                date: dateKey,
-                count: dailyCount + 1,
-                unique: isNewDailyUnique ? (dailyUnique + 1) : Math.max(dailyUnique, 1),
-                devices: { [devKey]: inc },
-                hours: { [hourKey]: inc },
-                updatedAt: ts
-            };
-
-            transaction.set(totalRef, totalPayload, { merge: true });
-            transaction.set(dailyRef, dailyPayload, { merge: true });
+        const resp = await fetchPortApiJson("/api/visit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device: devKey, newDailyUnique: isNewDailyUnique, newEverUnique: isNewEverUnique })
         });
+        if (!resp || resp.status !== 200 || !resp.data || resp.data.ok !== true) {
+            throw new Error(`visit_api_${resp ? resp.status : 0}`);
+        }
+        serverTotal = Number(resp.data.total);
     })().then(async () => {
         if (canStoreSession) sessionStorage.setItem(sessionKey, dateKey);
         try {
             if (isNewDailyUnique) localStorage.setItem(uniqueDailyKey, dateKey);
             if (isNewEverUnique) localStorage.setItem(uniqueEverKey, "1");
         } catch (e) {}
-        // 새 방문이 집계된 뒤의 누적 수를 한 번 읽어 이벤트 배(10,000 목표)에 알려 줍니다.
-        try {
-            const snapshot = await totalRef.get();
-            const total = snapshot && snapshot.exists ? Number((snapshot.data() || {}).count) : NaN;
-            if (Number.isFinite(total)) broadcastHakportVisitorTotal(total);
-        } catch (e) {}
+        // 서버가 돌려준 집계 후 누적 수를 이벤트 배(10,000 목표)에 알려 줍니다(추가 읽기 없음).
+        if (Number.isFinite(serverTotal)) broadcastHakportVisitorTotal(serverTotal);
     }).catch(error => {
         if (canStoreSession) sessionStorage.removeItem(sessionKey);
         console.warn("방문자 수 집계 오류:", error);

@@ -1,0 +1,48 @@
+name: 운영 헬스체크 (매시간)
+
+# /api/health 가 Firestore(system_status/automation)에 남은 자동화 마지막 실행 기록으로
+# 판단한 결과가 degraded(지연·누락)이면 이 워크플로를 실패시킵니다.
+# → GitHub 의 "워크플로 실패" 메일 알림으로 운영자가 즉시 알 수 있습니다.
+#
+# 선택 설정: Settings → Secrets and variables → Actions → Variables 에 HEALTH_URL
+#   (미설정 시 https://busan-hak-port-info.luxrank.workers.dev/api/health)
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: health-check
+  cancel-in-progress: true
+
+jobs:
+  health:
+    name: /api/health 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HEALTH_URL: ${{ vars.HEALTH_URL || 'https://busan-hak-port-info.luxrank.workers.dev/api/health' }}
+    steps:
+      - name: 헬스 요청 및 판정
+        run: |
+          set -u
+          ok=0
+          for i in 1 2 3; do
+            code=$(curl -sS -m 25 -o /tmp/health.json -w '%{http_code}' "$HEALTH_URL" || echo 000)
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            echo "시도 $i: HTTP $code — 30초 후 재시도"; sleep 30
+          done
+          if [ $ok -ne 1 ]; then echo "::error::헬스 엔드포인트 응답 실패 (HTTP $code)"; exit 1; fi
+          status=$(jq -r '.status' /tmp/health.json)
+          stale=$(jq -r '(.persistedAutomation.stale // []) | join(",")' /tmp/health.json)
+          unknown=$(jq -r '(.persistedAutomation.unknown // []) | join(",")' /tmp/health.json)
+          perr=$(jq -r '.persistedAutomation.error // ""' /tmp/health.json)
+          echo "status=$status stale=[$stale] unknown=[$unknown]"
+          jq '{status, platform, firebaseAdminInitialized, persistedAutomation}' /tmp/health.json >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -n "$unknown" ]; then echo "::warning::아직 실행 기록이 없는 자동화: $unknown"; fi
+          if [ -n "$perr" ]; then echo "::error::영속 상태를 읽지 못함: $perr"; exit 1; fi
+          if [ "$status" != "healthy" ]; then echo "::error::status=$status · 지연된 자동화: [$stale]"; exit 1; fi
