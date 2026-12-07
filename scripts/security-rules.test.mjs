@@ -172,7 +172,6 @@ test('터미널 시설·정비 A/S 요청(terminal_as_requests)은 익명 접수
 
 test('❤️ 게시판 좋아요: 인증된 누구나 자기 UID 키 하나만 바꿀 수 있다 (남의 좋아요 조작 차단)', () => {
     assert.match(rules, /function isValidLikeToggle\(\) \{/);
-    assert.match(rules, /function isValidLikeMapChange\(\) \{/);
     assert.match(rules, /function likedByMap\(data\) \{/);
     // likedBy 이외의 필드는 같이 바꿀 수 없습니다(내용·비밀번호 변조 차단).
     assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['likedBy'\]\)/);
@@ -184,6 +183,8 @@ test('❤️ 게시판 좋아요: 인증된 누구나 자기 UID 키 하나만 �
     assert.match(rules, /incoming\(\)\.likedBy\.size\(\) <= 500/);
     // 인증 없이는 좋아요를 바꿀 수 없습니다.
     assert.match(rules, /function isValidLikeToggle\(\) \{\s*return isSignedIn\(\) &&/);
+    // likedBy 가 맵이 아니면(문자열·숫자 주입) 거부합니다.
+    assert.match(rules, /incoming\(\)\.likedBy is map/);
 
     // 자유게시판 · 선박 도감 · 공지사항 · 각 댓글 · 운영자에게 답글이 모두 이 규칙을 씁니다.
     const posts = blockBody(rules, 'match /posts/{postId}');
@@ -198,6 +199,38 @@ test('❤️ 게시판 좋아요: 인증된 누구나 자기 UID 키 하나만 �
     // 좋아요 규칙에 관리자 우회나 비밀번호 검사가 섞이면 안 됩니다.
     const likeFn = blockBody(rules, 'function isValidLikeToggle()');
     assert.doesNotMatch(likeFn, /password|isAdmin\(\)/, '좋아요 규칙에 관리자 우회나 비밀번호 검사가 섞이면 안 됩니다');
+});
+
+test('⚠️ 보안 규칙 함수는 return 하나뿐이어야 한다 (if/else 사용 금지)', () => {
+    // Firestore 규칙 언어는 if/else 를 지원하지 않습니다(함수는 return 문 하나뿐).
+    // 2026-12-07 사고: 좋아요 규칙에 if 블록을 넣었더니 에뮬레이터가 규칙을 컴파일하지 못해
+    // 보안 규칙 테스트 48개가 통째로 취소됐습니다. 같은 실수를 반복하지 않게 막아 둡니다.
+    const functionBlocks = [];
+    const marker = /function\s+([A-Za-z0-9_]+)\s*\(/g;
+    let match;
+    while ((match = marker.exec(rules)) !== null) {
+        const open = rules.indexOf('{', marker.lastIndex);
+        if (open < 0) continue;
+        let depth = 0;
+        let end = -1;
+        for (let i = open; i < rules.length; i++) {
+            if (rules[i] === '{') depth++;
+            else if (rules[i] === '}') {
+                depth--;
+                if (depth === 0) { end = i; break; }
+            }
+        }
+        if (end < 0) continue;
+        functionBlocks.push({ name: match[1], body: rules.slice(open, end + 1) });
+        marker.lastIndex = end;
+    }
+    assert.ok(functionBlocks.length > 10, '규칙 함수를 찾아야 합니다');
+    for (const fn of functionBlocks) {
+        assert.doesNotMatch(fn.body, /\bif\s*\(/, `규칙 함수 ${fn.name}() 에 if 문을 쓸 수 없습니다 (return 하나만 허용)`);
+        assert.doesNotMatch(fn.body, /\belse\b/, `규칙 함수 ${fn.name}() 에 else 를 쓸 수 없습니다 (return 하나만 허용)`);
+        const returns = fn.body.match(/\breturn\b/g) || [];
+        assert.ok(returns.length <= 1, `규칙 함수 ${fn.name}() 의 return 이 ${returns.length} 개입니다 (return 하나만 허용)`);
+    }
 });
 
 test('규칙 파일에 보안 규칙 언어가 지원하지 않는 람다(=>)가 없어야 한다 (배포 거부 방지)', () => {
@@ -281,7 +314,6 @@ function extractRuleFunction(source, name) {
 function createLikeRuleEvaluator() {
     const source = [
         extractRuleFunction(rules, 'likedByMap'),
-        extractRuleFunction(rules, 'isValidLikeMapChange'),
         extractRuleFunction(rules, 'isValidLikeToggle')
     ].join('\n')
         .replace(/incoming\(\)/g, 'incoming')
@@ -399,18 +431,21 @@ test('❤️ 좋아요 규칙의 의미: 자기 UID 키 하나만 바꿀 수 있
     }), false);
 });
 
-test('❤️ 마지막 좋아요 취소로 likedBy 맵 자체가 사라지는 경우도 자기 것만일 때만 허용한다', () => {
-    // 자기 키 하나만 들어 있는 맵을 통째로 지우는 것은 허용 (화면의 마지막 좋아요 취소)
+test('❤️ 마지막 좋아요 취소(맵에서 자기 키만 삭제)는 허용된다', () => {
+    // 화면 코드는 likedBy.<uid> 키만 지웁니다 → 빈 맵이 남으므로 정상 처리되어야 합니다.
     assert.equal(canLikeChange({
         uid: 'u-1',
         existing: { likedBy: { 'u-1': true } },
-        incoming: {}
+        incoming: { likedBy: {} }
     }), true);
+});
 
-    // 다른 사람의 좋아요까지 들어 있으면 통째로 지울 수 없습니다.
+test('❤️ likedBy 맵 자체를 통째로 지우는 요청은 거부된다', () => {
+    // likedBy 필드가 사라지면 incoming().likedBy 접근이 오류가 나므로 거부됩니다.
+    // (화면 코드(public/js/board-likes.js)는 맵 키만 지우므로 이 경로는 쓰지 않습니다.)
     assert.equal(canLikeChange({
         uid: 'u-1',
-        existing: { likedBy: { 'u-0': true, 'u-1': true } },
+        existing: { likedBy: { 'u-1': true } },
         incoming: {}
     }), false);
 });

@@ -54,28 +54,23 @@ service cloud.firestore {
     //     → 화면에서 몇 번 눌러도 개수는 1 만 늘어납니다(중복 좋아요 차단).
     //   - 남의 좋아요 키를 지우거나, 여러 개를 한꺼번에 조작할 수 없습니다.
     //   - 화면 코드(public/js/board-likes.js)의 운영값과 이 규칙은 함께 바꿔야 합니다.
+    //
+    // ⚠️ 규칙 언어 제약: 함수는 return 문이 하나뿐이어야 하고 if/else 를 쓸 수 없습니다.
+    //    (그래서 분기가 필요하면 삼항 연산자로 한 줄 return 안에 담습니다.)
+    //    likedBy 필드 자체를 통째로 지우는 요청은 필드가 없어져 오류가 나므로 거부됩니다.
+    //    화면 코드는 likedBy.<uid> 키만 지우므로(맵은 빈 맵으로 남습니다) 문제가 없습니다.
     // ---------------------------------------------------------
     function likedByMap(data) {
       return ('likedBy' in data && data.likedBy is map) ? data.likedBy : {};
     }
 
-    // 좋아요 맵 변경 자체가 올바른지 검사합니다(자기 UID 키만 바뀌었는지).
-    // likedBy 필드가 통째로 사라지는 경우(마지막 좋아요 취소)도 안전하게 허용합니다.
-    function isValidLikeMapChange() {
-      if (!('likedBy' in incoming())) {
-        let before = likedByMap(existing());
-        return before.size() == 1 && request.auth.uid in before;
-      }
-      return incoming().likedBy is map &&
-        incoming().likedBy.size() <= 500 &&
-        incoming().likedBy.diff(likedByMap(existing())).affectedKeys().hasOnly([request.auth.uid]) &&
-        (!(request.auth.uid in incoming().likedBy) || incoming().likedBy[request.auth.uid] == true);
-    }
-
     function isValidLikeToggle() {
       return isSignedIn() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['likedBy']) &&
-        isValidLikeMapChange();
+        incoming().likedBy is map &&
+        incoming().likedBy.size() <= 500 &&
+        incoming().likedBy.diff(likedByMap(existing())).affectedKeys().hasOnly([request.auth.uid]) &&
+        (!(request.auth.uid in incoming().likedBy) || incoming().likedBy[request.auth.uid] == true);
     }
 
     // ⚓ 난작업 모선 표시(nanWork 플래그 · '#난작업'/'#난작업 모선' 태그)는 비밀번호 검증을 거친

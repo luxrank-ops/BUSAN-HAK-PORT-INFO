@@ -425,7 +425,6 @@ test('좋아요 모듈이 앱보다 먼저 로드되고 프리캐시·빌드 목
 test('Firestore 규칙: 게시판·선박·공지·댓글·답글 모두 자기 UID 키만 좋아요를 바꿀 수 있다', () => {
     assert.match(rules, /function isValidLikeToggle\(\) \{/);
     assert.match(rules, /function likedByMap\(data\) \{/);
-    assert.match(rules, /function isValidLikeMapChange\(\) \{/);
     assert.match(rules, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['likedBy'\]\)/);
     assert.match(rules, /incoming\(\)\.likedBy\.diff\(likedByMap\(existing\(\)\)\)\.affectedKeys\(\)\.hasOnly\(\[request\.auth\.uid\]\)/);
     assert.match(rules, /incoming\(\)\.likedBy\.size\(\) <= 500/);
