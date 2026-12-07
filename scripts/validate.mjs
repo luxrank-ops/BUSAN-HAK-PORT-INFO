@@ -7,6 +7,7 @@ import yaml from 'js-yaml';
 const appJsFiles = [
   'public/js/notifications.js',
   'public/js/legacy-cutover.js',
+  'public/js/board-likes.js',
   'public/js/app.js',
   'public/js/roster-engine.js',
   'public/js/leader-access.js',

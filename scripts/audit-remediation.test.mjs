@@ -515,7 +515,9 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-05: 이벤트 배 명찰을 '🏷️ 이벤트 누적 방문 10000 회'로 바꾸고 반짝임·광택을 넣고, 항해 중 선미 축포를 추가해 2027.121.
   // 2026-12-05: 이벤트 배 표시를 누적 방문 수 기준으로 바꿔(10,000 달성까지 계속 표시 · 달성 시 축포와 함께 퇴장) 2027.122.
   // 2026-12-05: 관리자 비밀번호 입력을 prompt() 대신 화면 안 입력칸으로 바꿔 2027.123.
-  assert.equal(APP_ASSET_VERSION, '2027.123');
+  // 2026-12-06: 터미널 A/S 요청 게시판 좋아요 인증 대기 시간제한·최신 상태 기준 토글 수정에 자산 버전 2027.128.
+  // 2026-12-07: 모든 게시판(자유게시판·선박 도감·공지사항·댓글·운영자에게 답글)에 좋아요 기능 추가(public/js/board-likes.js)에 2027.129.
+  assert.equal(APP_ASSET_VERSION, '2027.129');
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
 });

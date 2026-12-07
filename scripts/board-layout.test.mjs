@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { extractFunction, readAppCssRaw, readAppHtml, readAppJs } from './app-source.mjs';
+import { extractFunction, readAppCssRaw, readAppFile, readAppHtml, readAppJs } from './app-source.mjs';
 
 function makeNoticeAndBoardEnv() {
     const registry = new Map();
@@ -95,6 +95,9 @@ function makeNoticeAndBoardEnv() {
     const code = [
         'const PAGE_WINDOW = 2;',
         extractFunction(js, 'buildPaginationButtonsHtml'),
+        extractFunction(js, 'boardLikesCore'),
+        extractFunction(js, 'boardLikeUid'),
+        extractFunction(js, 'renderBoardLikeHtml'),
         'let currentNoticePage = 1;',
         'let noticeDirectorySnapshotLoaded = false;',
         'let postDirectorySnapshotLoaded = false;',
@@ -111,6 +114,9 @@ function makeNoticeAndBoardEnv() {
         extractFunction(js, 'applyPostDirectorySnapshot')
     ].join('\n');
     vm.runInContext(code, ctx);
+    // ❤️ 좋아요 공통 모듈(public/js/board-likes.js) 을 같은 컨텍스트에 적재합니다.
+    // → 실제 앱과 똑같이 window.BoardLikesCore 로 렌더링됩니다.
+    new vm.Script(readAppFile('public/js/board-likes.js'), { filename: 'board-likes.js' }).runInContext(ctx);
     return { ctx, document, commentSnapshots, commentSubCounts };
 }
 
@@ -176,6 +182,49 @@ test('공지사항과 자유게시판은 본문 공백을 정리하고 카드형
     const cb = commentSnapshots.get('p1');
     cb([{ data: () => ({ name: 'A', text: '삭제됨', deletedAt: Date.now() }), id: 'c0' }]);
     assert.match(document.getElementById('cmt-list-p1').innerHTML, /class='comment-empty'>첫 댓글을 남겨보세요\./);
+});
+
+test('❤️ 게시글·댓글에 좋아요 버튼과 배지가 실제로 렌더링된다', () => {
+    const { ctx, document, commentSnapshots } = makeNoticeAndBoardEnv();
+
+    // 공지사항
+    ctx.window.allNoticesCache = [{
+        id: 'n1',
+        title: '우선 안내',
+        content: '본문',
+        views: 4,
+        likedBy: { 'u-1': true, 'u-2': true },
+        timestamp: { toDate: () => new Date() }
+    }];
+    ctx.renderNoticePage(1);
+    const noticeHtml = document.getElementById('noticeList').innerHTML;
+    // 목록 한 줄 배지 + 본문 버튼
+    assert.match(noticeHtml, /<button type="button" class="like-pill" data-like-btn="1" data-like-scope="notice" data-like-key="n1" data-like-collection="notices" data-like-doc="n1" data-like-comment="" data-like-variant="pill"[^>]*>🤍 2<\/button>/);
+    assert.match(noticeHtml, /<button type="button" class="like-btn" data-like-btn="1" data-like-scope="notice" data-like-key="n1"[^>]*>🤍 좋아요 2<\/button>/);
+
+    // 자유게시판
+    ctx.allPostsData = [{
+        id: 'p1',
+        title: '글 1',
+        nick: '테스터',
+        content: '내용',
+        views: 2,
+        likedBy: {},
+        timestamp: { toDate: () => new Date() }
+    }];
+    ctx.renderBoardPage(1);
+    const boardHtml = document.getElementById('boardList').innerHTML;
+    assert.match(boardHtml, /data-like-scope="post" data-like-key="p1" data-like-collection="posts" data-like-doc="p1"/);
+    assert.match(boardHtml, /class="like-pill"[^>]*>🤍 0<\/button>/);
+    assert.match(boardHtml, /class="like-btn"[^>]*>🤍 좋아요<\/button>/);
+
+    // 댓글
+    ctx.loadComments('p1');
+    const cb = commentSnapshots.get('p1');
+    cb([{ data: () => ({ name: 'A', text: '댓글', likedBy: { 'u-3': true } }), id: 'c1' }]);
+    const commentHtml = document.getElementById('cmt-list-p1').innerHTML;
+    assert.match(commentHtml, /data-like-scope="post-comment" data-like-key="p1#c1" data-like-collection="posts" data-like-doc="p1" data-like-comment="c1"/);
+    assert.match(commentHtml, /class="like-btn"[^>]*>🤍 좋아요 1<\/button>/);
 });
 
 test('공지사항·자유게시판은 조회수만 바뀐 스냅샷에서 DOM과 댓글 구독을 유지하고 숫자만 갱신한다', () => {

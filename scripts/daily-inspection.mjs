@@ -77,6 +77,7 @@ const REQUIRED_FILES = [
   'public/firebase-messaging-sw.js',
   'public/css/app.css',
   'public/js/app.js',
+  'public/js/board-likes.js',
   'public/js/notifications.js',
   'public/js/roster-engine.js',
   'public/js/leader-access.js',

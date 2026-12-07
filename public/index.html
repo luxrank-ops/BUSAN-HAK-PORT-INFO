@@ -37,12 +37,12 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.128">
-    <link rel="stylesheet" href="./css/event-ship.css?v=2027.128">
+    <link rel="stylesheet" href="./css/app.css?v=2027.129">
+    <link rel="stylesheet" href="./css/event-ship.css?v=2027.129">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.128"></script>
+<script src="./js/notifications.js?v=2027.129"></script>
 <!-- 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST. 본문 파싱 전에 판정합니다. -->
-<script src="./js/legacy-cutover.js?v=2027.128"></script></head>
+<script src="./js/legacy-cutover.js?v=2027.129"></script></head>
 <body data-app-view="legacy">
 <!-- 🚫 옛 주소 서비스 종료 안내 (2026-12-01 00:00 KST ~) — 이 주소로는 앱을 쓰지 않고 정중한 안내만 보여 줍니다.
      신 주소 URL·링크·닫기 버튼은 넣지 않습니다(사용자 지시 2026-11-30). 표시 여부는 js/legacy-cutover.js 가 켭니다. -->
@@ -1762,20 +1762,21 @@
                 <h3 id="manualCommunityTitle">06 · 커뮤니티 — 공지, 이야기, 자료</h3>
                 <div class="manual-body">
                     <h4 class="manual-sub">📢 공지사항</h4>
-                    <p class="manual-plain">운영자가 올리는 안내입니다. 📌 우선공지는 목록 맨 위에 고정되고, 사진도 함께 볼 수 있습니다. <b>공지 쓰기는 운영자만</b> 할 수 있습니다.</p>
+                    <p class="manual-plain">운영자가 올리는 안내입니다. 📌 우선공지는 목록 맨 위에 고정되고, 사진도 함께 볼 수 있습니다. <b>공지 쓰기는 운영자만</b> 할 수 있습니다. 필요한 공지는 <b>❤️ 좋아요</b>로 반응해 주세요.</p>
 
                     <h4 class="manual-sub">💬 스트레스 해소(왁자지껄)</h4>
                     <ol class="manual-steps">
                         <li>[✍️ 글쓰기]를 누르면 <b>항만용어 닉네임</b>이 자동으로 들어갑니다(🎲 새 닉네임으로 다시 뽑기, 직접 수정도 가능).</li>
                         <li>비밀번호·제목·내용을 넣고 사진은 <b>최대 10장, 합계 10MB까지</b> 붙일 수 있습니다.</li>
                         <li>글을 펼치면 <b>댓글</b>을 달 수 있고, 내 글·댓글은 넣은 비밀번호로 수정하거나 삭제합니다.</li>
+                        <li>목록의 <b>🤍 좋아요 배지</b>와 본문의 <b>❤️ 좋아요</b> 버튼을 눌러 반응할 수 있습니다(댓글에도 있습니다).</li>
                     </ol>
 
                     <h4 class="manual-sub">📂 자료실</h4>
                     <p class="manual-plain">셔틀버스 시간표 같은 자료를 모아 둡니다. [💾 업로드]에 파일 설명·비밀번호·파일을 넣어 올리고, 목록에서 내려받습니다.</p>
 
                     <h4 class="manual-sub">✨ 운영자에게 바란다</h4>
-                    <p class="manual-plain">화면 왼쪽 아래의 반짝이는 <b>[📝 운영자에게 바란다]</b> 버튼을 누르면 개선 요청을 남길 수 있습니다. <b>내용은 나와 운영자만</b> 볼 수 있고, 답글도 운영자만 답니다. 불편한 점이나 현장에서 필요한 기능을 편하게 적어 주세요.</p>
+                    <p class="manual-plain">화면 왼쪽 아래의 반짝이는 <b>[📝 운영자에게 바란다]</b> 버튼을 누르면 개선 요청을 남길 수 있습니다. <b>내용은 나와 운영자만</b> 볼 수 있고, 답글도 운영자만 답니다. 운영자 답글이 도움이 됐으면 <b>❤️ 좋아요</b>로 알려 주세요. 불편한 점이나 현장에서 필요한 기능을 편하게 적어 주세요.</p>
                 </div>
             </section>
 
@@ -2336,23 +2337,25 @@
     </div>
 </div>
 
-<script src="./js/app.js?v=2027.128"></script>
-<script src="./js/roster-engine.js?v=2027.128"></script>
+<!-- ❤️ 게시판 좋아요 공통 모듈 (app.js 가 렌더링할 때 window.BoardLikesCore 를 씁니다 · 먼저 로드해야 합니다) -->
+<script src="./js/board-likes.js?v=2027.129"></script>
+<script src="./js/app.js?v=2027.129"></script>
+<script src="./js/roster-engine.js?v=2027.129"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.128"></script>
+<script src="./js/leader-access.js?v=2027.129"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.128"></script>
+<script src="./js/ships-board.js?v=2027.129"></script>
 
-<script src="./js/tab-views.js?v=2027.128"></script>
-<script src="./js/terminal-as.js?v=2027.128"></script>
-<script src="./js/want-board.js?v=2027.128"></script>
-<script src="./js/domain-migration.js?v=2027.128"></script>
-<script src="./js/overlay-guard.js?v=2027.128"></script>
-<script src="./js/rain-float.js?v=2027.128"></script>
-<script src="./js/nan-work-alert.js?v=2027.128"></script>
-<script src="./js/event-ship.js?v=2027.128"></script>
+<script src="./js/tab-views.js?v=2027.129"></script>
+<script src="./js/terminal-as.js?v=2027.129"></script>
+<script src="./js/want-board.js?v=2027.129"></script>
+<script src="./js/domain-migration.js?v=2027.129"></script>
+<script src="./js/overlay-guard.js?v=2027.129"></script>
+<script src="./js/rain-float.js?v=2027.129"></script>
+<script src="./js/nan-work-alert.js?v=2027.129"></script>
+<script src="./js/event-ship.js?v=2027.129"></script>
 </body>
 </html>
 

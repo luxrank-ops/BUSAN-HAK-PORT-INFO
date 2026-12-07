@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { APP_ASSET_VERSION, readAppFile } from './app-source.mjs';
+import { APP_ASSET_VERSION, extractFunction, readAppFile } from './app-source.mjs';
 
 const html = readAppFile('public/index.html');
 const css = readAppFile('public/css/app.css');
@@ -222,7 +222,9 @@ test('규칙: 작성자는 삭제 표시만 바꿀 수 있고, 물리 삭제는 
 test('규칙: 답글은 관리자만 작성하고, 작성자 본인 항목의 답글만 볼 수 있다', () => {
     assert.match(rules, /match \/replies\/\{replyId\} \{/);
     assert.match(rules, /allow create: if isSignedIn\(\) && isValidId\(replyId\) && isAdmin\(\) &&/);
-    assert.match(rules, /allow update, delete: if isAdmin\(\);/);
+    assert.match(rules, /allow delete: if isAdmin\(\);/);
+    // 2026-12-07: 관리자 답글 좋아요 — 그 피드백을 쓴 작성자만 자기 UID 키 하나만 바꿀 수 있습니다.
+    assert.match(rules, /allow update: if isSignedIn\(\) && isValidId\(replyId\) && \(\s*isAdmin\(\) \|\|\s*\(isWantItemAuthor\(itemId\) && isValidLikeToggle\(\)\)\s*\);/);
 });
 
 test('규칙: 피드백 문서는 createdAtMs 를 정본으로, createdAt(서버 타임스탬프)는 선택으로 허용한다', () => {
@@ -316,4 +318,139 @@ test('규칙: 답글 목록 조회(list)는 문서 ID 와일드카드를 요구�
     assert.match(rules, /allow get: if isSignedIn\(\) && isValidId\(replyId\) && \(/);
     assert.match(rules, /allow list: if isSignedIn\(\) && \(\s*isAdmin\(\) \|\|\s*isWantItemAuthor\(itemId\)\s*\)/);
     assert.doesNotMatch(rules, /allow get, list: if isSignedIn\(\) && isValidId\(replyId\)/);
+});
+
+/* ============================================================================
+   ❤️ 관리자 답글 좋아요 (2026-12-07)
+   ========================================================================== */
+
+const boardLikesScript = readAppFile('public/js/board-likes.js');
+
+/** Firestore 스텁 — update() 호출 경로와 패치를 기록합니다. */
+function makeWantLikeFirestoreStub() {
+    const writes = [];
+    const docs = new Map();
+    const applyPatch = (cur, patch) => {
+        const next = { ...cur };
+        Object.entries(patch || {}).forEach(([key, val]) => {
+            if (key.includes('.')) {
+                const [head, ...rest] = key.split('.');
+                const tail = rest.join('.');
+                const map = { ...(next[head] && typeof next[head] === 'object' ? next[head] : {}) };
+                if (val && val.__deleteField) delete map[tail];
+                else map[tail] = val;
+                next[head] = map;
+            } else if (val && val.__deleteField) {
+                delete next[key];
+            } else {
+                next[key] = val;
+            }
+        });
+        return next;
+    };
+    const makeSub = (parentId, subName) => ({
+        doc: (cid) => ({
+            id: cid,
+            async update(patch) {
+                writes.push({ path: `${parentId}/${subName}/${cid}`, patch });
+                const key = `${parentId}/${subName}`;
+                const cur = docs.get(key) || {};
+                docs.set(key, applyPatch(cur, patch));
+            }
+        })
+    });
+    const collection = {
+        doc: (id) => ({
+            id,
+            collection: (subName) => makeSub(id, subName),
+            async update(patch) {
+                writes.push({ path: id, patch });
+                docs.set(id, applyPatch(docs.get(id) || {}, patch));
+            }
+        })
+    };
+    return { writes, docs, collection: () => collection };
+}
+
+/**
+ * 실제 want-board.js 의 좋아요 연결 코드와 실제 board-likes.js 를 같은 컨텍스트에 적재합니다.
+ */
+function loadWantLikeRuntime({ uid = 'uid_writer_1' } = {}) {
+    const store = makeWantLikeFirestoreStub();
+    const myItems = [{ id: 'item-1', replies: [{ id: 'reply-1', name: '운영자', text: '확인했습니다', isAdminReply: true, likedBy: {} }] }];
+    const adminItems = [{ id: 'item-1', replies: [{ id: 'reply-1', name: '운영자', text: '확인했습니다', isAdminReply: true, likedBy: {} }] }];
+    const toasts = [];
+
+    const window = {
+        firebase: {
+            firestore: {
+                FieldValue: {
+                    delete: () => ({ __deleteField: true }),
+                    serverTimestamp: () => ({ __serverTimestamp: true })
+                }
+            }
+        }
+    };
+    const context = vm.createContext({
+        window,
+        console,
+        db: store,
+        auth: { currentUser: { uid } },
+        myItems,
+        adminItems,
+        BOARD_COLLECTION: 'want_board',
+        REPLIES_SUBCOLLECTION: 'replies',
+        notifyToast: (message) => { toasts.push(message); },
+        renderWantMyList: () => {},
+        Promise
+    });
+    context.window = window;
+    context.globalThis = context;
+
+    // 공통 좋아요 모듈(실제 파일)을 먼저 적재합니다.
+    new vm.Script(boardLikesScript, { filename: 'board-likes.js' }).runInContext(context);
+
+    const code = [
+        extractFunction(script, 'escapeWantHtml'),
+        extractFunction(script, 'normalizeWantLikedBy'),
+        extractFunction(script, 'boardLikesCore'),
+        extractFunction(script, 'findWantReply'),
+        extractFunction(script, 'applyWantReplyLikedBy'),
+        extractFunction(script, 'wantReplyLikeHtml'),
+        extractFunction(script, 'toggleWantReplyLike')
+    ].join('\n');
+    vm.runInContext(code, context);
+
+    return { context, store, myItems, adminItems, toasts };
+}
+
+test('관리자 답글 좋아요 버튼이 답글 머리말에 붙는다', () => {
+    const { context } = loadWantLikeRuntime();
+    const html = vm.runInContext(`wantReplyLikeHtml('item-1', myItems[0].replies[0])`, context);
+    assert.match(html, /data-want-like-btn="1"/);
+    assert.match(html, /data-want-like-item="item-1"/);
+    assert.match(html, /data-want-like-reply="reply-1"/);
+    assert.match(html, /🤍 좋아요/);
+});
+
+test('관리자 답글 좋아요를 누르면 want_board 답글 문서에 likedBy 가 저장된다', async () => {
+    const { context, store, myItems, adminItems } = loadWantLikeRuntime();
+    await vm.runInContext(`toggleWantReplyLike('item-1', 'reply-1')`, context);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    assert.equal(store.writes.length, 1);
+    assert.equal(store.writes[0].path, 'item-1/replies/reply-1');
+    assert.deepEqual({ ...store.writes[0].patch }, { 'likedBy.uid_writer_1': true });
+    assert.deepEqual({ ...myItems[0].replies[0].likedBy }, { uid_writer_1: true });
+    assert.deepEqual({ ...adminItems[0].replies[0].likedBy }, { uid_writer_1: true });
+});
+
+test('관리자 답글 좋아요를 다시 누르면 likedBy 키가 삭제된다', async () => {
+    const { context, store, myItems } = loadWantLikeRuntime();
+    // 이미 눌린 상태로 시작합니다.
+    myItems[0].replies[0].likedBy = { uid_writer_1: true };
+    await vm.runInContext(`toggleWantReplyLike('item-1', 'reply-1')`, context);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual({ ...store.writes[0].patch }, { 'likedBy.uid_writer_1': { __deleteField: true } });
+    assert.deepEqual({ ...myItems[0].replies[0].likedBy }, {});
 });

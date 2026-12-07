@@ -142,6 +142,25 @@
             .replace(/'/g, '&#39;');
     }
 
+    /** ❤️ 좋아요 맵 정규화 — 값이 true 인 항목만 남깁니다(public/js/board-likes.js 와 같은 규약). */
+    function normalizeWantLikedBy(raw) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+        const out = {};
+        Object.keys(raw).forEach(key => {
+            const uid = String(key || '').trim().slice(0, 128);
+            if (uid && raw[key] === true) out[uid] = true;
+        });
+        return out;
+    }
+
+    /** 공통 좋아요 모듈(없으면 좋아요 버튼을 그리지 않습니다). */
+    function boardLikesCore() {
+        try {
+            if (typeof window !== 'undefined' && window.BoardLikesCore) return window.BoardLikesCore;
+        } catch (_) { /* 무시 */ }
+        return null;
+    }
+
     /* ------------------------------------------------------------------
        오류 분류 — "Missing or insufficient permissions" 만 보고는 원인을 알 수 없어
        운영자·사용자가 바로 조치할 수 있도록 원인별 안내 문구로 바꿔 줍니다.
@@ -214,7 +233,8 @@
                 text: sanitizeWantText((reply && reply.text) || '', MAX_REPLY_LENGTH),
                 createdAtMs: Number((reply && reply.createdAtMs) || 0) || 0,
                 createdAt: reply && reply.createdAt,
-                isAdminReply: reply ? Boolean(reply.isAdminReply) : true
+                isAdminReply: reply ? Boolean(reply.isAdminReply) : true,
+                likedBy: normalizeWantLikedBy(reply && reply.likedBy)
             }))
             : [];
         return {
@@ -854,7 +874,8 @@
                         text: sanitizeWantText(data.text || '', MAX_REPLY_LENGTH),
                         createdAtMs: data.createdAtMs || (data.createdAt && data.createdAt.toMillis ? data.createdAt.toMillis() : 0) || 0,
                         createdAt: data.createdAt,
-                        isAdminReply: data.isAdminReply !== false
+                        isAdminReply: data.isAdminReply !== false,
+                        likedBy: normalizeWantLikedBy(data.likedBy)
                     });
                 });
                 const target = myItems.find((entry) => entry.id === itemId);
@@ -906,6 +927,66 @@
         list.innerHTML = items.map((item) => wantItemHtml(item, { isAdmin: false })).join('');
     }
 
+    /** ❤️ 관리자 답글 좋아요 버튼 — 공통 모듈(public/js/board-likes.js)이 없으면 그리지 않습니다. */
+    function wantReplyLikeHtml(itemId, reply) {
+        const core = boardLikesCore();
+        if (!core || !reply || !reply.id) return '';
+        const key = `${itemId}#${reply.id}`;
+        const state = core.resolveLikeState('want-reply', key, reply.likedBy, core.currentUid());
+        const liked = !!state.liked;
+        const count = Math.max(0, Number(state.count) || 0);
+        const label = core.formatLikeLabel(count, liked);
+        const title = `좋아요 ${count}개`;
+        return `<button type="button" class="like-btn${liked ? ' is-liked' : ''}" data-want-like-btn="1" data-want-like-item="${escapeWantHtml(itemId)}" data-want-like-reply="${escapeWantHtml(reply.id)}" aria-pressed="${liked ? 'true' : 'false'}" aria-label="${escapeWantHtml(label)}" title="${escapeWantHtml(title)}">${escapeWantHtml(label)}</button>`;
+    }
+
+    /** 항목 안에서 답글을 찾습니다(내 목록 · 관리자 목록 모두). */
+    function findWantReply(itemId, replyId) {
+        const pools = [myItems, adminItems];
+        for (const pool of pools) {
+            const item = (pool || []).find(entry => entry && entry.id === itemId);
+            if (!item) continue;
+            const reply = (item.replies || []).find(entry => entry && entry.id === replyId);
+            if (reply) return reply;
+        }
+        return null;
+    }
+
+    /** 좋아요 결과를 두 목록(내 항목 · 관리자 목록)의 같은 답글에 함께 반영합니다. */
+    function applyWantReplyLikedBy(itemId, replyId, likedBy) {
+        if (!likedBy) return;
+        [myItems, adminItems].forEach(pool => {
+            const item = (pool || []).find(entry => entry && entry.id === itemId);
+            if (!item) return;
+            const reply = (item.replies || []).find(entry => entry && entry.id === replyId);
+            if (reply) reply.likedBy = likedBy;
+        });
+    }
+
+    /** ❤️ 관리자 답글 좋아요 토글 */
+    async function toggleWantReplyLike(itemId, replyId) {
+        const core = boardLikesCore();
+        if (!core || !itemId || !replyId) return;
+        const reply = findWantReply(itemId, replyId);
+        if (!reply) return;
+        const key = `${itemId}#${replyId}`;
+        const result = await core.toggleLike({
+            scope: 'want-reply',
+            key,
+            collection: BOARD_COLLECTION,
+            docId: itemId,
+            commentId: replyId,
+            subcollection: REPLIES_SUBCOLLECTION,
+            likedBy: reply.likedBy,
+            onStatus: (message) => { if (message) notifyToast(message); },
+            onError: (message) => { if (message) notifyToast(message); }
+        });
+        if (result && result.ok === true) {
+            applyWantReplyLikedBy(itemId, replyId, result.likedBy);
+        }
+        renderWantMyList();
+    }
+
     function wantItemHtml(item, options) {
         const isAdmin = Boolean(options && options.isAdmin);
         const replies = Array.isArray(item.replies) ? item.replies : [];
@@ -916,6 +997,7 @@
                 '  <div class="want-board-reply-head">',
                 `    <span class="want-board-reply-name">${escapeWantHtml(reply.name)}${reply.isAdminReply ? ' · 운영자' : ''}</span>`,
                 `    <span class="want-board-reply-time">${escapeWantHtml(formatWantDateTime(reply.createdAtMs || reply.createdAt))}</span>`,
+                `    ${wantReplyLikeHtml(item.id, reply)}`,
                 '  </div>',
                 `  <p class="want-board-reply-text">${escapeWantHtml(reply.text)}</p>`,
                 '</div>'
@@ -1045,7 +1127,8 @@
                             text: sanitizeWantText(replyData.text || '', MAX_REPLY_LENGTH),
                             createdAtMs: replyData.createdAtMs || (replyData.createdAt && replyData.createdAt.toMillis ? replyData.createdAt.toMillis() : 0) || 0,
                             createdAt: replyData.createdAt,
-                            isAdminReply: replyData.isAdminReply !== false
+                            isAdminReply: replyData.isAdminReply !== false,
+                            likedBy: normalizeWantLikedBy(replyData.likedBy)
                         });
                     });
                     item.replies = replies;
@@ -1124,7 +1207,24 @@
         if (refreshBtn) refreshBtn.addEventListener('click', refreshWantNick);
     }
 
+    /** ❤️ 답글 좋아요 버튼 클릭(캡처 단계) — 목록 행이 같이 눌리지 않도록 먼저 가로챕니다. */
+    function bindWantLikeEvents() {
+        if (typeof document === 'undefined' || !document.addEventListener) return;
+        document.addEventListener('click', (event) => {
+            const target = event && event.target;
+            if (!target || typeof target.closest !== 'function') return;
+            const button = target.closest('[data-want-like-btn]');
+            if (!button) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const itemId = button.getAttribute('data-want-like-item') || '';
+            const replyId = button.getAttribute('data-want-like-reply') || '';
+            void toggleWantReplyLike(itemId, replyId);
+        }, true);
+    }
+
     function init() {
+        bindWantLikeEvents();
         if (!byId('wantBoardOverlay') && !byId('wantBoardFloatBtn')) return;
         renderWantPrivacy();
         bindWantBoardEvents();

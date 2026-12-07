@@ -32,6 +32,8 @@ const SHIP_FUNCTIONS = [
     'buildPaginationButtonsHtml',
     'renderShipPage', 'incrementBoardItemViewCount', 'toggleBoardRow', 'loadShipComments',
     'getShipRowSignature', 'isShipViewCountOnlyChange', 'syncShipViewCountBadges', 'applyShipDirectorySnapshot',
+    // 2026-12-07: 게시판 좋아요(❤️) 공통 모듈 연결 (renderShipPage 가 씁니다)
+    'boardLikesCore', 'boardLikeUid', 'renderBoardLikeHtml',
     // D-2: 소프트 삭제 표시(deletedAt) 판별 헬퍼
     'isDeletedRecord',
     // 초성·영문 이니셜 검색 (후속 제안 #1): getFilteredShipList 이 사용하는 매처
