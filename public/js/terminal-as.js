@@ -917,6 +917,24 @@
         box.className = `tas-status is-${tone}`;
     }
 
+    function showLikeWriteFailure(error, subject) {
+        const code = String(error && error.code || '');
+        let message = `${subject} 좋아요 저장에 실패했어요. 잠시 후 다시 시도해 주세요.`;
+        if (code === 'permission-denied') {
+            message = `${subject} 좋아요 저장 권한이 거부됐어요 (permission-denied).`;
+        } else if (code === 'unauthenticated') {
+            message = `${subject} 좋아요 인증이 만료됐어요 (unauthenticated). 새로고침 후 다시 눌러 주세요.`;
+        } else if (code === 'unavailable' || code === 'deadline-exceeded') {
+            message = `${subject} 좋아요 서버 연결이 불안정해 저장하지 못했어요 (${code}).`;
+        } else if (code) {
+            message += ` (${code})`;
+        }
+        setStatus(`❌ ${message}`, 'error');
+        try {
+            if (typeof global.showToast === 'function') global.showToast(`❌ ${message}`);
+        } catch (_) {}
+    }
+
     function setLiveBadge(isLive) {
         const badge = byId('tasLiveBadge');
         if (!badge) return;
@@ -1642,7 +1660,7 @@
                     : item
             ));
             renderFeed();
-            setStatus('❌ 좋아요 처리에 실패했어요. 잠시 후 다시 시도해 주세요.', 'error');
+            showLikeWriteFailure(error, '게시글');
         }
     }
 
@@ -1861,12 +1879,12 @@
             await store.collection(COLLECTION).doc(entry.id)
                 .collection(COMMENTS_COLLECTION).doc(comment.id)
                 .update(patch);
-        } catch (_) {
+        } catch (error) {
             commentsByRequest.set(entry.id, (commentsByRequest.get(entry.id) || []).map(c => (
                 c.id === comment.id ? { ...c, likedBy: prevLikes, likeCount: Object.keys(prevLikes).length } : c
             )));
             renderFeed();
-            setStatus('❌ 댓글 좋아요 처리에 실패했어요.', 'error');
+            showLikeWriteFailure(error, '댓글');
         }
     }
 

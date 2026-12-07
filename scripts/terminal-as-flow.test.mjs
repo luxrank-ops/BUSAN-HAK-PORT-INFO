@@ -131,6 +131,11 @@ function applyFirestorePatch(cur, patch) {
 
 /** 아주 작은 Firestore 스텁 (terminal_as_requests 및 comments 서브컬렉션 지원) */
 function makeFirestoreStub({ failWrites = false, uid = 'anon-1' } = {}) {
+    const throwWriteFailure = () => {
+        const error = new Error(typeof failWrites === 'string' ? failWrites : 'offline');
+        if (typeof failWrites === 'string') error.code = failWrites;
+        throw error;
+    };
     const docs = new Map();
     const subdocs = new Map(); // key: `${parentId}/${subName}` -> Map<cid, data>
     const listeners = new Set();
@@ -185,19 +190,19 @@ function makeFirestoreStub({ failWrites = false, uid = 'anon-1' } = {}) {
                 return {
                     id: docId,
                     async set(data) {
-                        if (failWrites) throw new Error('offline');
+                        if (failWrites) throwWriteFailure();
                         map.set(docId, { ...data });
                         notifySub(parentId, subName);
                     },
                     async update(patch) {
-                        if (failWrites) throw new Error('offline');
+                        if (failWrites) throwWriteFailure();
                         const cur = map.get(docId);
                         if (!cur) throw new Error('not-found');
                         map.set(docId, applyFirestorePatch(cur, patch));
                         notifySub(parentId, subName);
                     },
                     async delete() {
-                        if (failWrites) throw new Error('offline');
+                        if (failWrites) throwWriteFailure();
                         map.delete(docId);
                         notifySub(parentId, subName);
                     }
@@ -222,26 +227,26 @@ function makeFirestoreStub({ failWrites = false, uid = 'anon-1' } = {}) {
                     return makeSubCollection(docId, subName);
                 },
                 async set(data) {
-                    if (failWrites) throw new Error('offline');
+                    if (failWrites) throwWriteFailure();
                     docs.set(docId, { ...data });
                     notify();
                 },
                 async update(patch) {
-                    if (failWrites) throw new Error('offline');
+                    if (failWrites) throwWriteFailure();
                     const cur = docs.get(docId);
                     if (!cur) throw new Error('not-found');
                     docs.set(docId, applyFirestorePatch(cur, patch));
                     notify();
                 },
                 async delete() {
-                    if (failWrites) throw new Error('offline');
+                    if (failWrites) throwWriteFailure();
                     docs.delete(docId);
                     notify();
                 }
             };
         },
         async add(data) {
-            if (failWrites) throw new Error('offline');
+            if (failWrites) throwWriteFailure();
             const id = `doc-${++counter}`;
             docs.set(id, { ...data, authorUid: data.authorUid || uid });
             notify();
@@ -309,6 +314,7 @@ function makeHarness({ failWrites = false, uid = 'anon-1', isAdmin = false, conf
 
     const localStore = storage;
     const blinds = [];
+    const toastMessages = [];
     const db = existingDb || makeFirestoreStub({ failWrites, uid });
     const storageService = makeStorageStub();
 
@@ -368,6 +374,7 @@ function makeHarness({ failWrites = false, uid = 'anon-1', isAdmin = false, conf
             ? { hidden: true, reason: '금칙어 감지' }
             : { hidden: false, reason: null }),
         notifyAdminAutoBlind: info => blinds.push(info),
+        showToast: message => toastMessages.push(String(message)),
         console
     };
     sandbox.window = sandbox;
@@ -392,7 +399,7 @@ function makeHarness({ failWrites = false, uid = 'anon-1', isAdmin = false, conf
         if (observerCallback) observerCallback([{ isIntersecting: Boolean(visible) }]);
     };
 
-    return { window: sandbox, el, db, storage: localStore, storageService, blinds, submit, tick, feedText, setVisible };
+    return { window: sandbox, el, db, storage: localStore, storageService, blinds, toastMessages, submit, tick, feedText, setVisible };
 }
 
 test('초기화: 9개 터미널 + 4개 종류가 채워지고 글쓰기 폼은 기본적으로 닫혀 있다', () => {
@@ -708,6 +715,25 @@ test('게시글 좋아요는 0부터 숫자로 보이고 클릭 즉시 1로 갱�
     assert.match(collectText(likeBtn), /좋아요 1/);
     assert.deepEqual(harness.db.docs.get('req-like-zero').likedBy, { 'colleague-8': true });
     assert.match(collectText(harness.el('tasFeed')), /❤️ 1/);
+});
+
+test('좋아요 저장이 거부되면 숫자를 원복하고 permission-denied 원인을 사용자에게 알린다', async () => {
+    const harness = makeHarness({ uid: 'colleague-9', failWrites: 'permission-denied' });
+    harness.db.docs.set('req-like-denied', {
+        terminalId: 'hjnc', terminalLabel: '한진(HJNC)', type: 'as',
+        title: '브레이크 점검', content: '브레이크가 밀립니다', author: '한진***',
+        authorUid: 'author-1', status: 'received', likedBy: {}, imageUrls: [], createdAtMs: Date.now()
+    });
+    harness.db.emit();
+    findButtons(harness.el('tasFeed'), node => node.className === 'tas-row-title-btn')[0].dispatchEvent({ type: 'click' });
+    findButtons(harness.el('tasFeed'), node => String(node.className).includes('tas-like-btn'))[0].dispatchEvent({ type: 'click' });
+    await harness.tick();
+
+    const likeBtn = findButtons(harness.el('tasFeed'), node => String(node.className).includes('tas-like-btn'))[0];
+    assert.match(collectText(likeBtn), /좋아요 0/);
+    assert.match(harness.el('tasStatus').textContent, /permission-denied/);
+    assert.match(harness.toastMessages.at(-1), /permission-denied/);
+    assert.deepEqual(harness.db.docs.get('req-like-denied').likedBy, {});
 });
 
 test('누구나 비밀번호 없이 제목 클릭 후 조치 완료 버튼을 눌러 조치완료 상태로 바꾸고 게시글 좋아요를 누를 수 있다', async () => {

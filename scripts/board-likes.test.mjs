@@ -499,7 +499,10 @@ test('기존 좋아요는 인증 대기(15초) 후에도 먹통이 되지 않고
     assert.match(terminalAsJs, /const AS_AUTH_TIMEOUT_MS = 15000;/);
     assert.match(terminalAsJs, /const AS_DOC_WRITE_TIMEOUT_MS = 20000;/);
     assert.match(terminalAsJs, /setStatus\('⏳ 좋아요 반영 중…', 'neutral'\);/);
-    assert.match(terminalAsJs, /setStatus\('❌ 좋아요 처리에 실패했어요\. 잠시 후 다시 시도해 주세요\.', 'error'\);/);
+    assert.match(terminalAsJs, /function showLikeWriteFailure\(error, subject\)/);
+    assert.match(terminalAsJs, /permission-denied/);
+    assert.match(terminalAsJs, /global\.showToast\(`❌ \$\{message\}`\)/);
+    assert.match(terminalAsJs, /showLikeWriteFailure\(error, '게시글'\)/);
     // 저장 실패 시 이전 상태로 되돌립니다.
     assert.match(terminalAsJs, /\? \{ \.\.\.item, likedBy: prevLikes, likeCount: Object\.keys\(prevLikes\)\.length \}/);
 });

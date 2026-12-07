@@ -516,7 +516,7 @@ test('[Phase 3 · P2-1/P2-6/P2-7/P2-8/P2-9/P2-10/P2-11/P2-12/P3] PWA/FCM/폴백/
   // 2026-12-05: 이벤트 배 표시를 누적 방문 수 기준으로 바꿔(10,000 달성까지 계속 표시 · 달성 시 축포와 함께 퇴장) 2027.122.
   // 2026-12-05: 관리자 비밀번호 입력을 prompt() 대신 화면 안 입력칸으로 바꿔 2027.123.
   // 2026-12-06: 터미널 A/S 요청 게시판 좋아요 인증 대기 시간제한·최신 상태 기준 토글 수정에 자산 버전 2027.128.
-  // 2026-12-07: 모든 게시판 좋아요(public/js/board-likes.js)에 2027.129, 터미널 A/S 좋아요 카운터 수정에 2027.130.
+  // 2026-12-07: 모든 게시판 좋아요(public/js/board-likes.js)에 2027.129, 터미널 A/S 좋아요 카운터 수정에 2027.130, 저장 오류 표시 개선에 2027.131.
   assert.match(APP_ASSET_VERSION, /^\d{4}\.\d+$/);
   assert.ok(readAppHtml().includes(`?v=${APP_ASSET_VERSION}`));
   assert.ok(swJs.includes(`busan-hak-port-v${APP_ASSET_VERSION}`));
