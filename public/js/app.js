@@ -697,7 +697,9 @@ async function verifyAdmin(forcePrompt = false) {
     alert("⚠️ 비밀번호가 틀렸습니다.");
     return false;
 }
-function getVisitorDateKey(date = new Date()) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; }
+// 방문 집계 날짜·시간대는 기기 시간대와 무관하게 항상 한국시간(KST) 기준입니다 (서버 /api 집계와 일치, 2026-12-07).
+function toKstShiftedDate(date) { const t = date && typeof date.getTime === "function" ? date.getTime() : Date.now(); return new Date((Number.isFinite(t) ? t : Date.now()) + 9 * 60 * 60 * 1000); }
+function getVisitorDateKey(date = new Date()) { const k = toKstShiftedDate(date); return `${k.getUTCFullYear()}-${String(k.getUTCMonth() + 1).padStart(2, "0")}-${String(k.getUTCDate()).padStart(2, "0")}`; }
 function detectVisitorDeviceKey() {
     const ua = navigator.userAgent || "";
     if (/android/i.test(ua)) return "android";
@@ -705,23 +707,56 @@ function detectVisitorDeviceKey() {
     return "desktop";
 }
 function detectVisitorHourSlot(date = new Date()) {
-    const h = date.getHours();
+    const h = toKstShiftedDate(date).getUTCHours();
     if (h < 6) return "h00_06";
     if (h < 12) return "h06_12";
     if (h < 18) return "h12_18";
     return "h18_24";
 }
-function trackAppEvent(category, key) {
-    if (!category || !key || typeof db === "undefined") return;
+/* 📊 이용 통계 이벤트 묶음 전송 (2026-12-07)
+   클릭마다 total·daily 문서를 즉시 쓰면 (1) 문서당 초당 쓰기 한도에 걸려 방문자 집계 트랜잭션이
+   실패하고 (2) 방문자 배지를 실시간 구독 중인 모든 사용자에게 읽기가 그만큼 더 청구됩니다.
+   → 이벤트를 메모리에 모았다가 30초마다 / 화면을 떠날 때 한 번에 increment(n) 으로 씁니다(합계 동일). */
+const APP_EVENT_FLUSH_MS = 30000;
+let pendingAppEvents = {};
+let pendingAppEventCount = 0;
+let appEventFlushTimer = null;
+function flushAppEvents() {
+    if (appEventFlushTimer) { clearTimeout(appEventFlushTimer); appEventFlushTimer = null; }
+    if (!pendingAppEventCount || typeof db === "undefined" || !db) return;
+    const batchEvents = pendingAppEvents;
+    pendingAppEvents = {};
+    pendingAppEventCount = 0;
     try {
         const dateKey = getVisitorDateKey();
-        const inc = firebase.firestore.FieldValue.increment(1);
-        const ts = firebase.firestore.FieldValue.serverTimestamp();
-        const payload = { [category]: { [key]: inc }, updatedAt: ts };
+        const FV = firebase.firestore.FieldValue;
+        const payload = { updatedAt: FV.serverTimestamp() };
+        Object.keys(batchEvents).forEach(category => {
+            payload[category] = {};
+            Object.keys(batchEvents[category]).forEach(key => {
+                payload[category][key] = FV.increment(batchEvents[category][key]);
+            });
+        });
         db.collection("visitor_stats").doc("total").set(payload, { merge: true }).catch(() => {});
         db.collection("visitor_stats").doc(`daily-${dateKey}`).set({ date: dateKey, ...payload }, { merge: true }).catch(() => {});
     } catch (e) {}
 }
+function trackAppEvent(category, key) {
+    if (!category || !key || typeof db === "undefined") return;
+    try {
+        const cat = String(category);
+        const k = String(key);
+        if (!pendingAppEvents[cat]) pendingAppEvents[cat] = {};
+        pendingAppEvents[cat][k] = (pendingAppEvents[cat][k] || 0) + 1;
+        pendingAppEventCount += 1;
+        if (pendingAppEventCount >= 50) { flushAppEvents(); return; }
+        if (!appEventFlushTimer) appEventFlushTimer = setTimeout(flushAppEvents, APP_EVENT_FLUSH_MS);
+    } catch (e) {}
+}
+try {
+    window.addEventListener("pagehide", flushAppEvents);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushAppEvents(); });
+} catch (e) {}
 const STATS_BLOCK_META = [
     { id: "wage-card", label: "🧮 임금계산기", color: "#2563eb" },
     { id: "log-card", label: "📅 근무일지", color: "#059669" },
@@ -1035,7 +1070,11 @@ if (document.readyState === "loading") {
 
 async function fallbackLoadVisitorBadgeFromServer() {
     try {
-        const resp = await fetchPortApiJson("/api/analytics-summary");
+        // 배지에는 문서 2개만 읽는 가벼운 엔드포인트를 씁니다(전체 통계 요약은 선박·게시글·근무일지 전체를 읽음).
+        let resp = await fetchPortApiJson("/api/visitor-badge");
+        if (!(resp && resp.status === 200 && resp.data && resp.data.ok && resp.data.summary)) {
+            resp = await fetchPortApiJson("/api/analytics-summary");
+        }
         if (resp && resp.status === 200 && resp.data && resp.data.ok && resp.data.summary) {
             if (todayVisitorBadgeUnsub && latestVisitorUpdatedAt) return; // 실시간 값이 이미 도착함
             renderTotalVisitorBadgeValue(resp.data.summary.totalVisitors, null);

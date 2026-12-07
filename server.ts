@@ -4537,6 +4537,50 @@ async function getFastCollectionCount(colRef: any): Promise<number> {
   return Number(snap?.size ?? snap?.docs?.length ?? 0);
 }
 
+// 🔢 방문자 배지 전용 경량 요약 (2026-12-07)
+// /api/analytics-summary 는 선박·게시글·근무일지 컬렉션 전체를 읽으므로, 페이지를 열 때마다
+// 호출되는 배지 폴백에는 visitor_stats 문서 2개(total·오늘 KST)만 읽는 이 경로를 씁니다.
+const VISITOR_BADGE_CACHE_TTL_MS = 30 * 1000;
+let visitorBadgeCache: { expiresAt: number; payload: Record<string, any> } | null = null;
+
+app.get('/api/visitor-badge', async (_req, res) => {
+  try {
+    if (process.env.NODE_ENV !== 'test' && visitorBadgeCache && visitorBadgeCache.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      res.json(visitorBadgeCache.payload);
+      return;
+    }
+    const db = resolveServerFirestore();
+    if (!db) {
+      res.status(503).json({ ok: false, error: 'firebase_admin_not_initialized' });
+      return;
+    }
+    const todayKey = kstDateKeyFromMs(Date.now());
+    const [totalSnap, todaySnap] = await Promise.all([
+      db.collection('visitor_stats').doc('total').get(),
+      db.collection('visitor_stats').doc(`daily-${todayKey}`).get()
+    ]);
+    const totalData = (totalSnap.exists ? totalSnap.data() : {}) || {};
+    const todayData = (todaySnap.exists ? todaySnap.data() : {}) || {};
+    const payload = {
+      ok: true,
+      dateKey: todayKey,
+      summary: {
+        todayVisitors: Number(todayData.count) || 0,
+        todayUnique: Number(todayData.unique) || 0,
+        totalVisitors: Number(totalData.count) || 0,
+        totalUnique: Number(totalData.unique) || 0
+      }
+    };
+    visitorBadgeCache = { expiresAt: Date.now() + VISITOR_BADGE_CACHE_TTL_MS, payload };
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.json(payload);
+  } catch (error: any) {
+    console.error('[VISITOR-BADGE] 조회 실패:', error?.message || error);
+    res.status(500).json({ ok: false, error: 'visitor_badge_failed' });
+  }
+});
+
 app.get('/api/analytics-summary', async (req, res) => {
   try {
     const bypassCache = process.env.NODE_ENV === 'test'
