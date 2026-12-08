@@ -1,10 +1,10 @@
 {
-  "kstDate": "2026-12-05",
-  "generatedAt": "2026-12-05T01:38:55.581Z",
-  "kstDateTime": "2026-12-05 (토) 10:38:55 KST",
+  "kstDate": "2026-12-08",
+  "generatedAt": "2026-12-08T06:23:48.805Z",
+  "kstDateTime": "2026-12-08 (화) 15:23:48 KST",
   "summary": {
-    "total": 123,
-    "pass": 123,
+    "total": 124,
+    "pass": 124,
     "warn": 0,
     "fail": 0,
     "overall": "PASS"
@@ -111,6 +111,13 @@
     {
       "category": "파일 존재",
       "name": "public/js/app.js",
+      "status": "PASS",
+      "detail": "파일 존재 확인",
+      "severity": "info"
+    },
+    {
+      "category": "파일 존재",
+      "name": "public/js/board-likes.js",
       "status": "PASS",
       "detail": "파일 존재 확인",
       "severity": "info"
@@ -777,7 +784,7 @@
       "category": "보안·인증",
       "name": "firestore.rules 크기",
       "status": "PASS",
-      "detail": "32KB",
+      "detail": "33KB",
       "severity": "info"
     },
     {
@@ -798,7 +805,7 @@
       "category": "워크플로",
       "name": "워크플로 파일 수",
       "status": "PASS",
-      "detail": "6개 파일",
+      "detail": "8개 파일",
       "severity": "info"
     },
     {
