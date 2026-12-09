@@ -73,6 +73,20 @@ test('일일 점검의 wrangler.jsonc 항목이 FAIL 없이 PASS 다', async () 
   assert.match(daily.detail, /0 19 \* \* \*/);
 });
 
+test('방문 집계·이벤트·배지 API가 일일 점검 경로에 포함되어 있다', async () => {
+  const result = await runInspection(new Date());
+  const expectedRoutes = [
+    'POST /api/visit',
+    'POST /api/app-events',
+    'GET /api/visitor-badge'
+  ];
+  for (const route of expectedRoutes) {
+    const check = result.checks.find((item) => item.category === 'API 라우트' && item.name === route);
+    assert.ok(check, `${route} 점검 항목이 없습니다`);
+    assert.equal(check.status, 'PASS', `${route}: ${check.detail}`);
+  }
+});
+
 test('두 스크립트는 같은 공용 파서를 쓰고 정규식 주석 제거로 되돌아가지 않는다', () => {
   const inspection = read('scripts/daily-inspection.mjs');
   const cronTest = read('scripts/workers-cron.test.mjs');
