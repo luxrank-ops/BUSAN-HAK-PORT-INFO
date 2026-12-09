@@ -84,6 +84,23 @@ export function isFieldValueTransform(value: any): value is FieldValueTransform 
   return value instanceof FieldValueTransform;
 }
 
+function isPlainObject(value: any): value is Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Date || value instanceof Timestamp || isFieldValueTransform(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Firestore field paths need backtick-escaped segments for keys such as "wage-card". */
+function encodeFieldPath(segments: string[]): string {
+  return segments.map((segment) => {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(segment)) return segment;
+    const escaped = segment.replace(/\\/g, '\\\\').replace(/`/g, '\\`');
+    return `\`${escaped}\``;
+  }).join('.');
+}
+
 // ── 값 인코딩/디코딩 ─────────────────────────────────────────────────────────
 
 function encodeValue(value: any): Json {
@@ -137,25 +154,80 @@ function decodeFields(fields: Json): Record<string, any> {
 
 function encodeFields(data: Record<string, any>): {
   fields: Json;
+  valuePaths: string[];
   deletePaths: string[];
   transforms: Array<{ fieldPath: string; transform: FieldValueTransform }>;
 } {
-  const fields: Json = {};
+  const fields: Json = Object.create(null);
+  const valuePaths: string[] = [];
   const deletePaths: string[] = [];
   const transforms: Array<{ fieldPath: string; transform: FieldValueTransform }> = [];
-  for (const [k, v] of Object.entries(data || {})) {
-    if (v === undefined) continue;
-    if (isFieldValueTransform(v)) {
-      if (v.kind === 'delete') {
-        deletePaths.push(k);
-      } else {
-        transforms.push({ fieldPath: k, transform: v });
-      }
-      continue;
+
+  type EncodedField = {
+    encodedValue: Json | undefined;
+    valuePaths: string[];
+    hasValue: boolean;
+    hasSpecialValue: boolean;
+  };
+
+  const encodeField = (value: any, segments: string[]): EncodedField => {
+    if (isFieldValueTransform(value)) {
+      const fieldPath = encodeFieldPath(segments);
+      if (value.kind === 'delete') deletePaths.push(fieldPath);
+      else transforms.push({ fieldPath, transform: value });
+      return { encodedValue: undefined, valuePaths: [], hasValue: false, hasSpecialValue: true };
     }
-    fields[k] = encodeValue(v);
+
+    if (isPlainObject(value)) {
+      const nestedFields: Json = Object.create(null);
+      const nestedValuePaths: string[] = [];
+      let hasSpecialValue = false;
+
+      for (const [key, childValue] of Object.entries(value)) {
+        const child = encodeField(childValue, [...segments, key]);
+        if (child.hasValue) nestedFields[key] = child.encodedValue;
+        nestedValuePaths.push(...child.valuePaths);
+        hasSpecialValue ||= child.hasSpecialValue;
+      }
+
+      // Keep the existing compact map encoding when no nested FieldValue is present.
+      if (!hasSpecialValue) {
+        return {
+          encodedValue: encodeValue(value),
+          valuePaths: [encodeFieldPath(segments)],
+          hasValue: true,
+          hasSpecialValue: false
+        };
+      }
+
+      // A map path cannot be included in updateMask when one of its children is a
+      // transform: that would replace the whole map before applying the transform.
+      // Keep only ordinary child values in the map and mask those leaf paths instead.
+      const hasNestedFields = Object.keys(nestedFields).length > 0;
+      return {
+        encodedValue: hasNestedFields ? { mapValue: { fields: nestedFields } } : undefined,
+        valuePaths: nestedValuePaths,
+        hasValue: hasNestedFields,
+        hasSpecialValue: true
+      };
+    }
+
+    return {
+      encodedValue: encodeValue(value),
+      valuePaths: [encodeFieldPath(segments)],
+      hasValue: true,
+      hasSpecialValue: false
+    };
+  };
+
+  for (const [key, value] of Object.entries(data || {})) {
+    if (value === undefined) continue;
+    const field = encodeField(value, [key]);
+    if (field.hasValue) fields[key] = field.encodedValue;
+    valuePaths.push(...field.valuePaths);
   }
-  return { fields, deletePaths, transforms };
+
+  return { fields, valuePaths, deletePaths, transforms };
 }
 
 function transformToRest(t: { fieldPath: string; transform: FieldValueTransform }): Json | null {
@@ -602,9 +674,8 @@ export class Firestore {
   }
 
   buildSetWrite(ref: DocumentReference, data: Record<string, any>, merge: boolean): Json {
-    const { fields, deletePaths, transforms } = encodeFields(data);
+    const { fields, valuePaths, deletePaths, transforms } = encodeFields(data);
     const restTransforms = transforms.map(transformToRest).filter(Boolean);
-    const valuePaths = Object.keys(fields);
 
     // merge: true 인데 일반 필드·삭제 없이 transform(serverTimestamp/increment 등)만 있는 경우
     // updateMask 에 transform 필드를 넣으면 Firestore REST 가 필드를 삭제/충돌 처리하므로 전용 transform write 를 사용합니다.
@@ -628,9 +699,8 @@ export class Firestore {
   }
 
   buildUpdateWrite(ref: DocumentReference, data: Record<string, any>, precondition?: { exists: boolean }): Json {
-    const { fields, deletePaths, transforms } = encodeFields(data);
+    const { fields, valuePaths, deletePaths, transforms } = encodeFields(data);
     const restTransforms = transforms.map(transformToRest).filter(Boolean);
-    const valuePaths = Object.keys(fields);
     const effectivePrecondition = precondition ?? { exists: true };
 
     if (!valuePaths.length && !deletePaths.length && restTransforms.length) {
