@@ -1,10 +1,10 @@
 {
-  "kstDate": "2026-12-08",
-  "generatedAt": "2026-12-08T06:23:48.805Z",
-  "kstDateTime": "2026-12-08 (화) 15:23:48 KST",
+  "kstDate": "2026-12-09",
+  "generatedAt": "2026-12-09T04:03:25.990Z",
+  "kstDateTime": "2026-12-09 (수) 13:03:25 KST",
   "summary": {
-    "total": 124,
-    "pass": 124,
+    "total": 127,
+    "pass": 127,
     "warn": 0,
     "fail": 0,
     "overall": "PASS"
@@ -384,6 +384,27 @@
     {
       "category": "API 라우트",
       "name": "POST /api/visitor-beacon",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "POST /api/visit",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "POST /api/app-events",
+      "status": "PASS",
+      "detail": "라우트 존재",
+      "severity": "info"
+    },
+    {
+      "category": "API 라우트",
+      "name": "GET /api/visitor-badge",
       "status": "PASS",
       "detail": "라우트 존재",
       "severity": "info"

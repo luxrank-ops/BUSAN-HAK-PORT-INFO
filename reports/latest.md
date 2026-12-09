@@ -1,8 +1,8 @@
 # 부산학 라이싱 작업 가이드 — 일일 기능 점검 보고서
 
-> **점검 일시**: 2026-12-08 (화) 15:23:48 KST
-> **점검 기준일**: 2026-12-08 (KST)
-> **생성 시각(UTC)**: 2026-12-08T06:23:48.805Z
+> **점검 일시**: 2026-12-09 (수) 13:03:25 KST
+> **점검 기준일**: 2026-12-09 (KST)
+> **생성 시각(UTC)**: 2026-12-09T04:03:25.990Z
 > **점검 방식**: 자동 점검 (매일 04:00 KST · GitHub Actions + Cloudflare Cron Triggers)
 
 ---
@@ -12,8 +12,8 @@
 | 구분 | 결과 |
 | --- | --- |
 | **종합 판정** | 🟢 **정상** (PASS) |
-| 전체 점검 항목 | 124건 |
-| ✅ PASS | 124건 |
+| 전체 점검 항목 | 127건 |
+| ✅ PASS | 127건 |
 | ⚠️ WARN | 0건 |
 | ❌ FAIL | 0건 |
 | 통과율 | 100% |
@@ -80,76 +80,79 @@
 | 52 | API 라우트 | GET /api/roster-ocr-config | ✅ PASS | 라우트 존재 |
 | 53 | API 라우트 | POST /api/roster-ocr-run | ✅ PASS | 라우트 존재 |
 | 54 | API 라우트 | POST /api/visitor-beacon | ✅ PASS | 라우트 존재 |
-| 55 | API 라우트 | GET /api/visitor-logs | ✅ PASS | 라우트 존재 |
-| 56 | API 라우트 | GET /api/analytics-summary | ✅ PASS | 라우트 존재 |
-| 57 | API 라우트 | GET /api/admin-stats | ✅ PASS | 라우트 존재 |
-| 58 | API 라우트 | GET /api/hjnc-schedule | ✅ PASS | 라우트 존재 |
-| 59 | API 라우트 | GET /api/terminal-schedule | ✅ PASS | 라우트 존재 |
-| 60 | API 라우트 | GET /api/nan-work-alerts | ✅ PASS | 라우트 존재 |
-| 61 | API 라우트 | GET /api/nan-work-arrival-reminders | ✅ PASS | 라우트 존재 |
-| 62 | API 라우트 | GET /api/cron/schedule-watch | ✅ PASS | 라우트 존재 |
-| 63 | API 라우트 | GET /api/cron/daily-cleanup | ✅ PASS | 라우트 존재 |
-| 64 | API 라우트 | GET /api/cron/weekly-backup | ✅ PASS | 라우트 존재 |
-| 65 | API 라우트 | GET /api/cron/daily-inspection | ✅ PASS | 라우트 존재 |
-| 66 | API 라우트 | GET /api/cron/weekly-self-check | ✅ PASS | 라우트 존재 |
-| 67 | API 라우트 | GET /api/inspection-report | ✅ PASS | 라우트 존재 |
-| 68 | API 라우트 | GET /api/self-check-report | ✅ PASS | 라우트 존재 |
-| 69 | 터미널 지원 | HJNC | ✅ PASS | 지원 목록 포함 |
-| 70 | 터미널 지원 | BNCT | ✅ PASS | 지원 목록 포함 |
-| 71 | 터미널 지원 | DGT | ✅ PASS | 지원 목록 포함 |
-| 72 | 터미널 지원 | PNC | ✅ PASS | 지원 목록 포함 |
-| 73 | 터미널 지원 | HPNT | ✅ PASS | 지원 목록 포함 |
-| 74 | 터미널 지원 | PNIT | ✅ PASS | 지원 목록 포함 |
-| 75 | 터미널 지원 | BPTC | ✅ PASS | 지원 목록 포함 |
-| 76 | 터미널 지원 | HBCT | ✅ PASS | 지원 목록 포함 |
-| 77 | 터미널 파서 | parsePncScheduleHtml | ✅ PASS | 함수 존재 |
-| 78 | 터미널 파서 | parsePncWorkStatusHtml | ✅ PASS | 함수 존재 |
-| 79 | 터미널 파서 | extractPncSearchFormRequest | ✅ PASS | 함수 존재 |
-| 80 | 터미널 파서 | mergePncScheduleAndWorkStatus | ✅ PASS | 함수 존재 |
-| 81 | 자동화 크론 | 스케줄 감시 (매 정각) | ✅ PASS | 크론 등록됨 |
-| 82 | 자동화 크론 | DB 정리 (매일 03시) | ✅ PASS | 크론 등록됨 |
-| 83 | 자동화 크론 | 주간 백업 (일요일 00시) | ✅ PASS | 크론 등록됨 |
-| 84 | 자동화 크론 | 일일 점검 (매일 04시) | ✅ PASS | 크론 등록됨 |
-| 85 | 자동화 크론 | 주간 자가 점검 (월요일 05시) | ✅ PASS | 크론 등록됨 |
-| 86 | 자동화 크론 | 주간 자가 점검 시간대 | ✅ PASS | 매주 월요일 05:00 (Asia/Seoul) |
-| 87 | 자동화 상태 | automationRuntimeStatus.scheduleWatcher | ✅ PASS | 상태 트래킹 존재 |
-| 88 | 자동화 상태 | automationRuntimeStatus.autoCleanup | ✅ PASS | 상태 트래킹 존재 |
-| 89 | 자동화 상태 | automationRuntimeStatus.weeklyBackup | ✅ PASS | 상태 트래킹 존재 |
-| 90 | 자동화 상태 | automationRuntimeStatus.dailyInspection | ✅ PASS | 일일 점검 상태 트래킹 존재 |
-| 91 | 자동화 함수 | runScheduleChangeDetection | ✅ PASS | 함수 존재 |
-| 92 | 자동화 함수 | runDatabaseAutoCleanup | ✅ PASS | 함수 존재 |
-| 93 | 자동화 함수 | runWeeklyFirestoreBackup | ✅ PASS | 함수 존재 |
-| 94 | 자동화 함수 | runDailyInspection | ✅ PASS | 일일 점검 함수 존재 |
-| 95 | 배포 설정 | vercel.json outputDirectory | ✅ PASS | build/public 정상 |
-| 96 | 배포 설정 | vercel.json crons /api/cron/daily-cleanup | ✅ PASS | 크론 등록됨 |
-| 97 | 배포 설정 | vercel.json crons /api/cron/weekly-backup | ✅ PASS | 크론 등록됨 |
-| 98 | 배포 설정 | vercel.json crons 일일 점검 | ✅ PASS | 미등록 — Cloudflare 크론 단독 실행(메일 1통) |
-| 99 | 배포 설정 | wrangler.jsonc crons 일일 점검 | ✅ PASS | 0 19 * * * (04:00 KST) 등록됨 |
-| 100 | 배포 설정 | worker scheduled 일일 점검 매핑 | ✅ PASS | /api/cron/daily-inspection 매핑됨 |
-| 101 | 배포 설정 | firebase.json hosting.public | ✅ PASS | build/public 정상 |
-| 102 | 배포 설정 | firebase.json predeploy | ✅ PASS | build:obfuscate 등록됨 |
-| 103 | 보안·인증 | 화면 잠금 PIN 검증 | ✅ PASS | 구현 존재 |
-| 104 | 보안·인증 | 긴급 공지 PIN 검증 | ✅ PASS | 구현 존재 |
-| 105 | 보안·인증 | 관리자 세션 토큰 검증 | ✅ PASS | 구현 존재 |
-| 106 | 보안·인증 | CRON_SECRET 인증 | ✅ PASS | 구현 존재 |
-| 107 | 보안·인증 | 속도 제한 (Rate Limit) | ✅ PASS | 구현 존재 |
-| 108 | 보안·인증 | SCREEN_LOCK_PIN 환경변수 참조 | ✅ PASS | 구현 존재 |
-| 109 | 보안·인증 | CRON_SECRET 환경변수 참조 | ✅ PASS | 구현 존재 |
-| 110 | 보안·인증 | firestore.rules isAdmin | ✅ PASS | 관리자 규칙 존재 |
-| 111 | 보안·인증 | firestore.rules 크기 | ✅ PASS | 33KB |
-| 112 | 디자인 토큰 | 토큰 정의 수 | ✅ PASS | 421개 토큰 정의 |
-| 113 | 디자인 토큰 | CSS 토큰 참조 | ✅ PASS | var(--토큰) 사용 확인 |
-| 114 | 워크플로 | 워크플로 파일 수 | ✅ PASS | 8개 파일 |
-| 115 | 워크플로 | ci.yml | ✅ PASS | 파일 존재 |
-| 116 | 워크플로 | cron-schedule-watch.yml | ✅ PASS | 파일 존재 |
-| 117 | 워크플로 | deploy-firebase.yml | ✅ PASS | 파일 존재 |
-| 118 | 워크플로 | daily-inspection.yml | ✅ PASS | 파일 존재 |
-| 119 | 워크플로 | package.json script:dev | ✅ PASS | 스크립트 존재 |
-| 120 | 워크플로 | package.json script:build | ✅ PASS | 스크립트 존재 |
-| 121 | 워크플로 | package.json script:typecheck | ✅ PASS | 스크립트 존재 |
-| 122 | 워크플로 | package.json script:validate | ✅ PASS | 스크립트 존재 |
-| 123 | 워크플로 | package.json script:test | ✅ PASS | 스크립트 존재 |
-| 124 | 워크플로 | package.json script:check | ✅ PASS | 스크립트 존재 |
+| 55 | API 라우트 | POST /api/visit | ✅ PASS | 라우트 존재 |
+| 56 | API 라우트 | POST /api/app-events | ✅ PASS | 라우트 존재 |
+| 57 | API 라우트 | GET /api/visitor-badge | ✅ PASS | 라우트 존재 |
+| 58 | API 라우트 | GET /api/visitor-logs | ✅ PASS | 라우트 존재 |
+| 59 | API 라우트 | GET /api/analytics-summary | ✅ PASS | 라우트 존재 |
+| 60 | API 라우트 | GET /api/admin-stats | ✅ PASS | 라우트 존재 |
+| 61 | API 라우트 | GET /api/hjnc-schedule | ✅ PASS | 라우트 존재 |
+| 62 | API 라우트 | GET /api/terminal-schedule | ✅ PASS | 라우트 존재 |
+| 63 | API 라우트 | GET /api/nan-work-alerts | ✅ PASS | 라우트 존재 |
+| 64 | API 라우트 | GET /api/nan-work-arrival-reminders | ✅ PASS | 라우트 존재 |
+| 65 | API 라우트 | GET /api/cron/schedule-watch | ✅ PASS | 라우트 존재 |
+| 66 | API 라우트 | GET /api/cron/daily-cleanup | ✅ PASS | 라우트 존재 |
+| 67 | API 라우트 | GET /api/cron/weekly-backup | ✅ PASS | 라우트 존재 |
+| 68 | API 라우트 | GET /api/cron/daily-inspection | ✅ PASS | 라우트 존재 |
+| 69 | API 라우트 | GET /api/cron/weekly-self-check | ✅ PASS | 라우트 존재 |
+| 70 | API 라우트 | GET /api/inspection-report | ✅ PASS | 라우트 존재 |
+| 71 | API 라우트 | GET /api/self-check-report | ✅ PASS | 라우트 존재 |
+| 72 | 터미널 지원 | HJNC | ✅ PASS | 지원 목록 포함 |
+| 73 | 터미널 지원 | BNCT | ✅ PASS | 지원 목록 포함 |
+| 74 | 터미널 지원 | DGT | ✅ PASS | 지원 목록 포함 |
+| 75 | 터미널 지원 | PNC | ✅ PASS | 지원 목록 포함 |
+| 76 | 터미널 지원 | HPNT | ✅ PASS | 지원 목록 포함 |
+| 77 | 터미널 지원 | PNIT | ✅ PASS | 지원 목록 포함 |
+| 78 | 터미널 지원 | BPTC | ✅ PASS | 지원 목록 포함 |
+| 79 | 터미널 지원 | HBCT | ✅ PASS | 지원 목록 포함 |
+| 80 | 터미널 파서 | parsePncScheduleHtml | ✅ PASS | 함수 존재 |
+| 81 | 터미널 파서 | parsePncWorkStatusHtml | ✅ PASS | 함수 존재 |
+| 82 | 터미널 파서 | extractPncSearchFormRequest | ✅ PASS | 함수 존재 |
+| 83 | 터미널 파서 | mergePncScheduleAndWorkStatus | ✅ PASS | 함수 존재 |
+| 84 | 자동화 크론 | 스케줄 감시 (매 정각) | ✅ PASS | 크론 등록됨 |
+| 85 | 자동화 크론 | DB 정리 (매일 03시) | ✅ PASS | 크론 등록됨 |
+| 86 | 자동화 크론 | 주간 백업 (일요일 00시) | ✅ PASS | 크론 등록됨 |
+| 87 | 자동화 크론 | 일일 점검 (매일 04시) | ✅ PASS | 크론 등록됨 |
+| 88 | 자동화 크론 | 주간 자가 점검 (월요일 05시) | ✅ PASS | 크론 등록됨 |
+| 89 | 자동화 크론 | 주간 자가 점검 시간대 | ✅ PASS | 매주 월요일 05:00 (Asia/Seoul) |
+| 90 | 자동화 상태 | automationRuntimeStatus.scheduleWatcher | ✅ PASS | 상태 트래킹 존재 |
+| 91 | 자동화 상태 | automationRuntimeStatus.autoCleanup | ✅ PASS | 상태 트래킹 존재 |
+| 92 | 자동화 상태 | automationRuntimeStatus.weeklyBackup | ✅ PASS | 상태 트래킹 존재 |
+| 93 | 자동화 상태 | automationRuntimeStatus.dailyInspection | ✅ PASS | 일일 점검 상태 트래킹 존재 |
+| 94 | 자동화 함수 | runScheduleChangeDetection | ✅ PASS | 함수 존재 |
+| 95 | 자동화 함수 | runDatabaseAutoCleanup | ✅ PASS | 함수 존재 |
+| 96 | 자동화 함수 | runWeeklyFirestoreBackup | ✅ PASS | 함수 존재 |
+| 97 | 자동화 함수 | runDailyInspection | ✅ PASS | 일일 점검 함수 존재 |
+| 98 | 배포 설정 | vercel.json outputDirectory | ✅ PASS | build/public 정상 |
+| 99 | 배포 설정 | vercel.json crons /api/cron/daily-cleanup | ✅ PASS | 크론 등록됨 |
+| 100 | 배포 설정 | vercel.json crons /api/cron/weekly-backup | ✅ PASS | 크론 등록됨 |
+| 101 | 배포 설정 | vercel.json crons 일일 점검 | ✅ PASS | 미등록 — Cloudflare 크론 단독 실행(메일 1통) |
+| 102 | 배포 설정 | wrangler.jsonc crons 일일 점검 | ✅ PASS | 0 19 * * * (04:00 KST) 등록됨 |
+| 103 | 배포 설정 | worker scheduled 일일 점검 매핑 | ✅ PASS | /api/cron/daily-inspection 매핑됨 |
+| 104 | 배포 설정 | firebase.json hosting.public | ✅ PASS | build/public 정상 |
+| 105 | 배포 설정 | firebase.json predeploy | ✅ PASS | build:obfuscate 등록됨 |
+| 106 | 보안·인증 | 화면 잠금 PIN 검증 | ✅ PASS | 구현 존재 |
+| 107 | 보안·인증 | 긴급 공지 PIN 검증 | ✅ PASS | 구현 존재 |
+| 108 | 보안·인증 | 관리자 세션 토큰 검증 | ✅ PASS | 구현 존재 |
+| 109 | 보안·인증 | CRON_SECRET 인증 | ✅ PASS | 구현 존재 |
+| 110 | 보안·인증 | 속도 제한 (Rate Limit) | ✅ PASS | 구현 존재 |
+| 111 | 보안·인증 | SCREEN_LOCK_PIN 환경변수 참조 | ✅ PASS | 구현 존재 |
+| 112 | 보안·인증 | CRON_SECRET 환경변수 참조 | ✅ PASS | 구현 존재 |
+| 113 | 보안·인증 | firestore.rules isAdmin | ✅ PASS | 관리자 규칙 존재 |
+| 114 | 보안·인증 | firestore.rules 크기 | ✅ PASS | 33KB |
+| 115 | 디자인 토큰 | 토큰 정의 수 | ✅ PASS | 421개 토큰 정의 |
+| 116 | 디자인 토큰 | CSS 토큰 참조 | ✅ PASS | var(--토큰) 사용 확인 |
+| 117 | 워크플로 | 워크플로 파일 수 | ✅ PASS | 8개 파일 |
+| 118 | 워크플로 | ci.yml | ✅ PASS | 파일 존재 |
+| 119 | 워크플로 | cron-schedule-watch.yml | ✅ PASS | 파일 존재 |
+| 120 | 워크플로 | deploy-firebase.yml | ✅ PASS | 파일 존재 |
+| 121 | 워크플로 | daily-inspection.yml | ✅ PASS | 파일 존재 |
+| 122 | 워크플로 | package.json script:dev | ✅ PASS | 스크립트 존재 |
+| 123 | 워크플로 | package.json script:build | ✅ PASS | 스크립트 존재 |
+| 124 | 워크플로 | package.json script:typecheck | ✅ PASS | 스크립트 존재 |
+| 125 | 워크플로 | package.json script:validate | ✅ PASS | 스크립트 존재 |
+| 126 | 워크플로 | package.json script:test | ✅ PASS | 스크립트 존재 |
+| 127 | 워크플로 | package.json script:check | ✅ PASS | 스크립트 존재 |
 
 ---
 
@@ -160,7 +163,7 @@
 | 파일 존재 | 34 | 0 | 0 | 34 | 🟢 정상 |
 | JSON 문법 | 6 | 0 | 0 | 6 | 🟢 정상 |
 | HTML 구조 | 2 | 0 | 0 | 2 | 🟢 정상 |
-| API 라우트 | 26 | 0 | 0 | 26 | 🟢 정상 |
+| API 라우트 | 29 | 0 | 0 | 29 | 🟢 정상 |
 | 터미널 지원 | 8 | 0 | 0 | 8 | 🟢 정상 |
 | 터미널 파서 | 4 | 0 | 0 | 4 | 🟢 정상 |
 | 자동화 크론 | 6 | 0 | 0 | 6 | 🟢 정상 |
