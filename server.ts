@@ -3684,8 +3684,9 @@ app.use(createLegacyCutoverMiddleware());
 // /api/health 가 "마지막 실행 시각"을 알 수 없습니다. 크론 응답 직전에 결과를 Firestore
 // system_status/automation 문서에 남기고, /api/health 는 그 문서를 읽어 지연 여부를 판단합니다.
 // ============================================================================
+// 2026-12-10: 'hanjin-work-orders' 는 밴드 약관 준수로 백그라운드 수집을 없애
+// 요청 시점 즉시 조회로 바뀌었습니다(크론 아님) → 자동화 상태 목록에서 제외합니다.
 export const AUTOMATION_TASK_PATHS: Record<string, string> = {
-  'hanjin-work-orders': 'hanjinWorkOrders',
   'schedule-watch': 'scheduleWatcher',
   'daily-cleanup': 'autoCleanup',
   'weekly-backup': 'weeklyBackup',
@@ -3694,7 +3695,6 @@ export const AUTOMATION_TASK_PATHS: Record<string, string> = {
 };
 /** 마지막 성공 후 이 시간이 지나면 stale(지연)로 봅니다. 주기 + 여유. */
 export const AUTOMATION_STALE_LIMIT_MS: Record<string, number> = {
-  hanjinWorkOrders: 30 * 60 * 1000,
   scheduleWatcher: 3 * 60 * 60 * 1000,
   autoCleanup: 26 * 60 * 60 * 1000,
   dailyInspection: 26 * 60 * 60 * 1000,
@@ -6447,35 +6447,27 @@ app.get('/api/nan-work-arrival-reminders', async (req, res) => {
 });
 
 // ============================================================================
-// 📋 한진 작업 오더 — 네이버 밴드 Open API 주기 수집(A안: 서버 크론)
+// 📋 한진 작업 오더 — 네이버 밴드 Open API '요청 시점 즉시 조회'
 //
-//  운영자 요청 (2026-11-29)
-//   · "학포트 3항업 블럭의 한진 밑에 한진 작업 오더 만들어서 내가 속한 밴드의 글을
-//      실시간 서버크론으로 가져오게 만드는 A안으로 진행"
-//   · 밴드에는 웹훅이 없으므로, 서버(Cloudflare Workers Cron)가 5분마다
-//     GET https://openapi.band.us/v2/band/posts 를 호출해 새 글을 Firestore 캐시에 모읍니다.
+//  운영자 요청 (2026-11-29) → 밴드 약관 준수 재설계 (2026-12-10)
+//   · 밴드 개발자 약관(제7조 9항·제9조 4항)은 "API 로 얻은 정보의 복제·저장(캐시 포함)·
+//     가공·배포·제3자 제공" 을 금지합니다. 그래서 5분 백그라운드 크론과 Firestore 캐시를
+//     없애고, **관리자가 열람을 요청한 그 순간에 밴드 API 를 한 번 호출해 응답으로만**
+//     돌려줍니다. 서버는 글을 어디에도 남기지 않습니다(Firestore 쓰기 없음).
+//   · 엔드포인트는 관리자 세션 토큰(관리자 비밀번호 인증으로 발급) 뒤에 있습니다.
+//     일반 방문자에게는 글은 물론 상태조차 내려주지 않습니다(401).
 //
 //  구성
-//   1) GET /api/cron/hanjin-work-orders   (CRON_SECRET 또는 관리자 세션 토큰)
-//      → 밴드 글 수집 → hanjin_work_orders/latest 캐시 갱신
-//   2) GET /api/hanjin-work-orders        (공개) : 최신 글 키·건수·수집 시각만(본문 제외)
-//      → 블럭의 NEW 표시·반짝임 판단용. 본문은 내려주지 않습니다.
-//   3) GET /api/hanjin-work-orders?view=posts (관리자 세션 토큰 필요) : 본문 목록
+//   GET /api/hanjin-work-orders   (Authorization: Bearer <관리자 세션 토큰> 필수)
+//      → 밴드 Open API 를 그 자리에서 1회 호출 → 최근 글 20건을 메모리에서만 정리해 응답
 //
 //  환경변수(Secret)
 //   · BAND_ACCESS_TOKEN : 밴드 Open API 액세스 토큰
 //   · BAND_KEY          : 연동할 밴드 ID
-//   두 값이 아직 없어도 크론·앱은 죽지 않고 '설정 대기' 상태로 조용히 동작합니다.
+//   두 값이 없으면 밴드 API 를 호출하지 않고 '설정 대기' 상태만 돌려줍니다.
 // ============================================================================
-// 캐시 위치는 settings 가 아니라 별도 컬렉션입니다.
-//   Firestore 규칙의 기본 거부(match /{document=**} allow false)가 적용되어
-//   화면(클라이언트 SDK)은 이 문서를 직접 읽을 수 없고, 서버 Admin SDK 만 읽고 씁니다.
-//   → 스크립트로 우회하지 않는 한 글 본문은 관리자 인증을 거친 API 로만 나갑니다.
-const HANJIN_ORDER_COLLECTION = 'hanjin_work_orders';
-const HANJIN_ORDER_DOC = 'latest';
 const HANJIN_ORDER_MAX_POSTS = 20;
 const HANJIN_ORDER_CONTENT_LIMIT = 1500;
-const HANJIN_ORDER_META_TTL_MS = 60 * 1000;
 const BAND_POSTS_ENDPOINT = 'https://openapi.band.us/v2/band/posts';
 
 /** 밴드 글이 HTML 이스케이프되어 오므로 표시용 텍스트로 되돌립니다(태그는 제거). */
@@ -6497,7 +6489,7 @@ export function decodeBandPostText(raw: unknown): string {
   return text.replace(/\r\n/g, '\n').trim();
 }
 
-/** 밴드 API 응답 items 를 앱이 쓰는 긴 형태로 정리합니다(최신순·중복 제거·길이 제한). */
+/** 밴드 API 응답 items 를 앱이 쓰는 형태로 정리합니다(최신순·중복 제거·길이 제한). */
 export function normalizeHanjinBandPosts(items: unknown, bandKey = ''): Array<Record<string, unknown>> {
   const list = Array.isArray(items) ? items : [];
   const seen = new Set<string>();
@@ -6525,68 +6517,58 @@ export function normalizeHanjinBandPosts(items: unknown, bandKey = ''): Array<Re
   return posts.slice(0, HANJIN_ORDER_MAX_POSTS);
 }
 
-function maskBandKey(bandKey: string): string {
-  const key = String(bandKey || '');
-  if (!key) return '';
-  return key.length <= 4 ? key : `…${key.slice(-4)}`;
-}
-
-type HanjinSyncResult = {
+type HanjinLiveResult = {
   ok: boolean;
   status: 'ok' | 'waiting_for_band_credentials' | 'error';
-  configured?: boolean;
+  configured: boolean;
   skipped?: string;
   error?: string;
-  postCount?: number;
-  latestPostKey?: string;
-  newPosts?: number;
-  updatedAt?: string;
+  posts: Array<Record<string, unknown>>;
+  postCount: number;
+  latestPostKey: string;
+  latestPostAtMs: number;
+  fetchedAt: string;
+  /** 밴드 약관 준수 표시 — 이 응답은 서버에 저장·캐시되지 않습니다. */
+  storage: 'none';
 };
 
 /**
- * 밴드 글 수집 → hanjin_work_orders/latest 캐시 갱신.
- * fetch·firestore 를 주입할 수 있어 테스트에서 실제 네트워크·DB 없이 검증합니다.
+ * 밴드 API 를 지금 1회 호출해 글 목록을 돌려줍니다. 저장·캐시는 하지 않습니다.
+ * fetch 를 주입할 수 있어 테스트에서 실제 네트워크 없이 검증합니다.
  */
-export async function runHanjinWorkOrderSync(options: {
+export async function fetchHanjinBandPostsOnce(options: {
   fetchImpl?: typeof fetch;
-  firestore?: any;
   nowMs?: number;
   accessToken?: string;
   bandKey?: string;
-} = {}): Promise<HanjinSyncResult> {
-  const nowMs = options.nowMs ?? Date.now();
-  const updatedAt = new Date(nowMs).toISOString();
+} = {}): Promise<HanjinLiveResult> {
+  const fetchedAt = new Date(options.nowMs ?? Date.now()).toISOString();
   const accessToken = String(options.accessToken ?? process.env.BAND_ACCESS_TOKEN ?? '').trim();
   const bandKey = String(options.bandKey ?? process.env.BAND_KEY ?? '').trim();
 
-  // 설정이 없으면 아무것도 쓰지 않고 조용히 대기합니다(5분마다 실패 로그·빈 문서를 남기지 않음).
   if (!accessToken || !bandKey) {
     return {
       ok: true,
       status: 'waiting_for_band_credentials',
       configured: false,
       skipped: !accessToken ? 'band_access_token_not_configured' : 'band_key_not_configured',
-      updatedAt
+      posts: [],
+      postCount: 0,
+      latestPostKey: '',
+      latestPostAtMs: 0,
+      fetchedAt,
+      storage: 'none'
     };
   }
 
-  const firestore = options.firestore ?? resolveServerFirestore();
-  if (!firestore) {
-    return { ok: false, status: 'error', error: 'firestore_unavailable', updatedAt };
-  }
-
   const fetchImpl = options.fetchImpl ?? fetch;
-  const docRef = firestore.collection(HANJIN_ORDER_COLLECTION).doc(HANJIN_ORDER_DOC);
-  const previous = await docRef.get().catch(() => null);
-  const previousData = previous && previous.exists ? (previous.data() || {}) : {};
-  const previousLatestKey = String(previousData.latestPostKey || '');
-  const previousKeys = new Set<string>(
-    Array.isArray(previousData.posts) ? previousData.posts.map((p: any) => String(p?.key || '')) : []
-  );
-
   try {
     const url = `${BAND_POSTS_ENDPOINT}?access_token=${encodeURIComponent(accessToken)}&band_key=${encodeURIComponent(bandKey)}&locale=ko_KR`;
-    const response = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000)
+    });
     const rawText = await response.text();
     let payload: any = null;
     try { payload = JSON.parse(rawText); } catch { payload = null; }
@@ -6595,129 +6577,54 @@ export async function runHanjinWorkOrderSync(options: {
       throw new Error(`band_api_result_${code}`);
     }
     const posts = normalizeHanjinBandPosts(payload?.result_data?.items, bandKey);
-    const latestPostKey = posts.length ? String(posts[0].key) : '';
-    const latestPostAtMs = posts.length ? Number(posts[0].createdAtMs) || 0 : 0;
-    const newPosts = posts.filter((p) => !previousKeys.has(String(p.key))).length;
-    await docRef.set({
-      configured: true,
-      status: 'ok',
-      bandKeyTail: maskBandKey(bandKey),
-      posts,
-      latestPostKey,
-      latestPostAtMs,
-      postCount: posts.length,
-      newPostsSinceLastSync: newPosts,
-      previousLatestPostKey: previousLatestKey,
-      lastError: '',
-      updatedAt
-    }, { merge: true });
     return {
       ok: true,
       status: 'ok',
       configured: true,
+      posts,
       postCount: posts.length,
-      latestPostKey,
-      newPosts,
-      updatedAt
+      latestPostKey: posts.length ? String(posts[0].key) : '',
+      latestPostAtMs: posts.length ? Number(posts[0].createdAtMs) || 0 : 0,
+      fetchedAt,
+      storage: 'none'
     };
   } catch (error: any) {
     const message = String(error?.message || error || 'band_fetch_failed')
       .replaceAll(accessToken, '***')
       .slice(0, 200);
-    await docRef.set({
-      configured: true,
+    return {
+      ok: false,
       status: 'error',
-      bandKeyTail: maskBandKey(bandKey),
-      lastError: message,
-      updatedAt
-    }, { merge: true }).catch(() => {});
-    return { ok: false, status: 'error', error: message, updatedAt };
+      configured: true,
+      error: message,
+      posts: [],
+      postCount: 0,
+      latestPostKey: '',
+      latestPostAtMs: 0,
+      fetchedAt,
+      storage: 'none'
+    };
   }
 }
 
-/** 캐시 문서 읽기 — 블럭 상태 조회는 60초 메모리 캐시로 Firestore 읽기를 줄입니다. */
-let hanjinOrderMetaCache: { at: number; data: Record<string, any> | null } = { at: 0, data: null };
-async function readHanjinWorkOrderDoc(useCache = true): Promise<Record<string, any> | null> {
-  if (useCache && hanjinOrderMetaCache.at && Date.now() - hanjinOrderMetaCache.at < HANJIN_ORDER_META_TTL_MS) {
-    return hanjinOrderMetaCache.data;
-  }
-  const firestore = resolveServerFirestore();
-  if (!firestore) return null;
-  try {
-    const snap = await firestore.collection(HANJIN_ORDER_COLLECTION).doc(HANJIN_ORDER_DOC).get();
-    const data = snap && snap.exists ? (snap.data() || {}) : null;
-    hanjinOrderMetaCache = { at: Date.now(), data };
-    return data;
-  } catch {
-    return null;
-  }
-}
-
-// 열람 요청을 한 인스턴스에서 합쳐 로그인/동시 새로고침 시 중복 수집을 방지합니다.
-let hanjinOrderReadSync: Promise<HanjinSyncResult> | null = null;
-
+// 열람은 관리자 세션 토큰(관리자 비밀번호 인증)이 있어야만 됩니다.
+// 일반 방문자에게는 글은 물론 '연동 여부' 같은 상태도 내려주지 않습니다.
 app.get('/api/hanjin-work-orders', async (req, res) => {
-  const wantsPosts = String(req.query.view || '').trim().toLowerCase() === 'posts';
-  if (wantsPosts) {
-    const token = String(req.headers.authorization || '');
-    if (!verifyAdminSessionToken(token)) {
-      res.status(401).json({ ok: false, error: 'admin_session_required' });
-      return;
-    }
-  }
-  let data = await readHanjinWorkOrderDoc(!wantsPosts);
-  let syncResult: HanjinSyncResult | null = null;
-  const configured = Boolean(String(process.env.BAND_ACCESS_TOKEN || '').trim() && String(process.env.BAND_KEY || '').trim());
-  const lastSyncMs = Date.parse(String(data?.updatedAt || ''));
-  if (wantsPosts && (!configured || !Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= 5 * 60 * 1000)) {
-    try {
-      if (!hanjinOrderReadSync) {
-        hanjinOrderReadSync = runHanjinWorkOrderSync().finally(() => { hanjinOrderReadSync = null; });
-      }
-      syncResult = await hanjinOrderReadSync;
-      hanjinOrderMetaCache = { at: 0, data: null };
-      data = await readHanjinWorkOrderDoc(false);
-    } catch {
-      syncResult = { ok: false, status: 'error', error: 'sync_failed' };
-    }
-  }
-  const base = {
-    ok: true,
-    configured,
-    status: !configured ? 'waiting_for_band_credentials' : String(syncResult?.status || data?.status || 'no_cache'),
-    latestPostKey: String((data && data.latestPostKey) || ''),
-    latestPostAtMs: Number((data && data.latestPostAtMs) || 0),
-    postCount: Number((data && data.postCount) || (Array.isArray(data?.posts) ? data.posts.length : 0)),
-    updatedAt: String((data && data.updatedAt) || '')
-  };
-  if (!wantsPosts) {
-    res.json(base);
-    return;
-  }
-  res.json({
-    ...base,
-    syncError: syncResult?.error || (data?.status === 'error' ? String(data.lastError || '') : ''),
-    posts: Array.isArray(data?.posts) ? data.posts : []
-  });
-});
-
-const cronHanjinWorkOrdersHandler = async (req: Request, res: Response) => {
-  const authHeader = String(req.headers.authorization || '');
-  const authorized = verifyCronAuthHeader(authHeader, CRON_SECRET) || verifyAdminSessionToken(authHeader);
-  if (!authorized) {
-    res.status(CRON_SECRET ? 401 : 503).json({ ok: false, error: CRON_SECRET ? 'unauthorized' : 'cron_secret_not_configured' });
+  res.setHeader('Cache-Control', 'no-store');
+  if (!verifyAdminSessionToken(String(req.headers.authorization || ''))) {
+    res.status(401).json({ ok: false, error: 'admin_session_required' });
     return;
   }
   try {
-    const result = await runHanjinWorkOrderSync();
-    hanjinOrderMetaCache = { at: 0, data: null };
-    res.status(result.status === 'error' ? 502 : 200).json({ task: 'hanjin-work-orders', ...result });
+    const result = await fetchHanjinBandPostsOnce();
+    res.status(result.ok ? 200 : 502).json(result);
   } catch (error: any) {
-    res.status(500).json({ ok: false, task: 'hanjin-work-orders', error: error?.message || String(error) });
+    res.status(500).json({
+      ok: false,
+      error: String(error?.message || error || 'hanjin_fetch_failed').slice(0, 200)
+    });
   }
-};
-app.get('/api/cron/hanjin-work-orders', cronHanjinWorkOrdersHandler);
-app.get('/api/cron-hanjin-work-orders', cronHanjinWorkOrdersHandler);
+});
 
 
 // --- 주기 작업 트리거 엔드포인트 (Vercel Cron · GitHub Actions 용) ---

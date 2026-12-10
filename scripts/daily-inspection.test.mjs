@@ -25,14 +25,15 @@ const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'
 test('공용 JSONC 파서가 wrangler.jsonc 를 온전히 읽는다', () => {
   const wrangler = parseJsonc(read('wrangler.jsonc'));
 
-  // 버그 당시 사라졌던 두 값 — 문자열 안의 와일드카드 경로와 5분 크론
+  // 버그 당시 사라졌던 두 값 — 문자열 안의 와일드카드 경로와 크론 표기
   assert.deepEqual(
     wrangler.assets?.run_worker_first,
     ['/api/*'],
     'run_worker_first 의 "/api/*" 가 주석으로 오인되어 사라졌습니다'
   );
   const crons = wrangler.triggers?.crons ?? [];
-  assert.ok(crons.includes('*/5 * * * *'), "5분 크론 '*/5 * * * *' 이 파싱되지 않았습니다");
+  // 2026-12-10: 5분 밴드 수집 크론을 없애고 매시간 '5 * * * *' 로 돌아갔습니다(파서 검증 대상도 이 값).
+  assert.ok(crons.includes('5 * * * *'), "매시간 크론 '5 * * * *' 이 파싱되지 않았습니다");
   assert.ok(crons.includes('0 19 * * *'), "일일 점검 크론 '0 19 * * *' 이 파싱되지 않았습니다");
   assert.ok(wrangler.vars?.FIREBASE_PROJECT_ID, '주석 뒤 설정(vars)까지 읽혀야 합니다');
 });

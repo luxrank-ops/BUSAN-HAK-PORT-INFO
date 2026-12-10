@@ -3856,26 +3856,29 @@ async function loadHjncMealImage() {
         console.error("터미널 식단 불러오기 오류:", error);
     }
 }
-/* ── 📋 한진 작업 오더 (네이버 밴드 서버 크론 수집 · 관리자 비번 잠금) ──
+/* ── 📋 한진 작업 오더 (네이버 밴드 · 관리자 전용 즉시 조회) ──
    · 블럭: 3항업 한진 영역의 식단·셔틀 시간표 아래.
    · 잠금: 열람 시 관리자 비밀번호(기존 관리자 비번 + 공통 마스터)를 서버(/api/auth-session)로 확인합니다.
-   · 새 글: 서버 크론이 밴드 글을 모아 캐시하면, 이 기기에서 아직 확인하지 않은 글이 있을 때
-           블럭이 반짝이고(NEW 배지) 별도 알림 창이 뜹니다.
+   · 개인정보 보호(2026-12-10 재설계): 밴드 개발자 약관이 API 결과의 복제·저장(캐시 포함)·
+     제3자 제공을 금지하므로 서버는 글을 저장하지 않습니다. 관리자가 비밀번호로 인증한
+     그 순간 서버가 밴드 API 를 1회 호출해 이 화면에만 보여 줍니다.
+     → 관리자 인증 전에는 서버에 아무것도 묻지 않고, 블럭은 잠금 상태로만 표시됩니다.
+   · 새 글: 이 기기에서 아직 확인하지 않은 글이 있으면 블럭이 반짝이고(NEW 배지)
+           관리자 세션에서는 별도 알림 창이 한 번 뜹니다.
    · 알림: '오늘 하루 그만 보기'는 한국 시간 기준 오늘만 알림을 숨깁니다.
-           '창 닫기', '작업 오더 보기', 바깥 클릭은 현재 화면에서만 접고 새로고침하면 다시 표시합니다.
-   · 개인 확인: 별도의 확인 버튼으로 이 기기에서만 블럭의 새 글 표시를 끌 수 있습니다.
+   · 개인 확인: 별도의 확인 버튼으로 이 기기에서만 블럭의 새 글 표시를 끕니다.
                 (다른 사람 기기에는 영향 없음)
-   · 밴드 토큰(BAND_ACCESS_TOKEN·BAND_KEY)이 아직 없으면 블럭은 '연동 준비 중' 상태로 조용히 대기합니다. */
+   · 밴드 토큰(BAND_ACCESS_TOKEN·BAND_KEY)이 아직 없으면 '연동 준비 중' 상태로 안내합니다. */
 const HANJIN_ORDER_SEEN_KEY = "hanjinWorkOrderSeenKey";
 const HANJIN_ORDER_SEEN_AT_KEY = "hanjinWorkOrderSeenAtMs";
 const HANJIN_ORDER_UNLOCKED_KEY = "hanjinOrderUnlocked";
 const HANJIN_ORDER_ALERT_DISMISSED_KEY = "hanjinOrderAlertDismissedKey";
-const HANJIN_ORDER_POLL_MS = 2 * 60 * 1000;
+const HANJIN_ORDER_REFRESH_MS = 2 * 60 * 1000;
 let hanjinOrderAlertSnoozedKey = "";
 const HANJIN_ORDER_API = "/api/hanjin-work-orders";
 let hanjinOrderMeta = null;
 let hanjinOrderPosts = [];
-let hanjinOrderPollTimer = null;
+let hanjinOrderRefreshTimer = null;
 let hanjinOrderUnlocked = false;
 
 function getHanjinOrderSeenKey() {
@@ -3896,7 +3899,11 @@ function setHanjinOrderSeenAtMs(ms) {
         else localStorage.removeItem(HANJIN_ORDER_SEEN_AT_KEY);
     } catch (e) { }
 }
+function getHanjinOrderAdminToken() {
+    try { return getStoredAdminSessionToken(); } catch (e) { return ""; }
+}
 function isHanjinOrderNew() {
+    if (!hanjinOrderUnlocked) return false;
     const latest = hanjinOrderMeta && hanjinOrderMeta.latestPostKey ? String(hanjinOrderMeta.latestPostKey) : "";
     if (!latest) return false;
     return latest !== getHanjinOrderSeenKey();
@@ -3935,38 +3942,62 @@ function renderHanjinOrderBlock() {
     if (badge) badge.classList.toggle("hidden", !isNew);
     if (lockChip) lockChip.textContent = hanjinOrderUnlocked ? "🔓 열람 중" : "🔒 비번";
     if (!summary) return;
+    if (!hanjinOrderUnlocked) {
+        summary.textContent = "관리자 비밀번호로 열람할 수 있습니다.";
+        return;
+    }
     const lastAt = formatHanjinOrderTime(meta.latestPostAtMs);
     if (meta.status === "waiting_for_band_credentials" || (meta.configured === false && meta.status !== "error")) {
         summary.textContent = "밴드 연동 준비 중입니다. (관리자가 밴드 토큰을 등록하면 자동으로 채워집니다)";
         return;
     }
     if (meta.status === "error") {
-        summary.textContent = `밴드 글을 불러오지 못했습니다.${lastAt ? ` (마지막 수집 ${lastAt})` : ""}`;
+        summary.textContent = "밴드 글을 불러오지 못했습니다.";
         return;
     }
     if (!meta.latestPostKey) {
-        summary.textContent = meta.configured ? "아직 등록된 작업 오더가 없습니다." : "밴드 글을 불러오는 중...";
+        summary.textContent = "아직 등록된 작업 오더가 없습니다.";
         return;
     }
     if (isNew) {
         const count = hanjinOrderNewCount();
         summary.textContent = `🔔 새 작업 오더${count ? ` ${count}건` : ""}${lastAt ? ` · ${lastAt}` : ""}`;
-    } else if (hanjinOrderUnlocked) {
-        summary.textContent = `최근 작업 오더 ${lastAt || ""}${meta.postCount ? ` · ${meta.postCount}건 보관` : ""}`.trim();
     } else {
-        summary.textContent = `최근 작업 오더 ${lastAt || ""} · 비밀번호로 열람`.trim();
+        summary.textContent = `최근 작업 오더 ${lastAt}`.trim();
     }
 }
 function applyHanjinOrderMeta(meta) {
     if (!meta || typeof meta !== "object") return;
     hanjinOrderMeta = meta;
+    if (Array.isArray(meta.posts)) hanjinOrderPosts = meta.posts;
     renderHanjinOrderBlock();
     maybeShowHanjinOrderAlert();
 }
+/**
+ * 관리자 세션 토큰이 있는 기기에서만 서버에 1회 조회합니다.
+ * (인증 전에는 밴드 글을 서버에 요청하지 않습니다 — 약관상 관리자 본인 열람용)
+ */
 async function fetchHanjinOrderMeta() {
+    const token = getHanjinOrderAdminToken();
+    if (!token) {
+        hanjinOrderMeta = null;
+        hanjinOrderUnlocked = false;
+        renderHanjinOrderBlock();
+        return null;
+    }
     try {
-        const res = await fetchPortApiJson(HANJIN_ORDER_API, { headers: { "Accept": "application/json" } });
+        const res = await fetchPortApiJson(HANJIN_ORDER_API, {
+            headers: { "Accept": "application/json", "Authorization": `Bearer ${token}` }
+        });
+        if (res && res.status === 401) {
+            hanjinOrderUnlocked = false;
+            hanjinOrderMeta = null;
+            try { sessionStorage.setItem(HANJIN_ORDER_UNLOCKED_KEY, "0"); } catch (e) { }
+            renderHanjinOrderBlock();
+            return null;
+        }
         if (res && res.data && res.data.ok) {
+            hanjinOrderUnlocked = true;
             applyHanjinOrderMeta(res.data);
             return res.data;
         }
@@ -3990,6 +4021,8 @@ function getHanjinOrderTodayKey() {
     }
 }
 function maybeShowHanjinOrderAlert() {
+    // 알림은 관리자 세션(열람 권한)이 있는 기기에서만 뜹니다.
+    if (!hanjinOrderUnlocked) return;
     const latest = String((hanjinOrderMeta || {}).latestPostKey || "");
     if (!latest || getHanjinOrderAlertDismissedKey() === getHanjinOrderTodayKey() || latest === hanjinOrderAlertSnoozedKey) return;
     const modal = document.getElementById("hanjinOrderAlert");
@@ -4031,9 +4064,6 @@ function markHanjinOrdersSeen(fromButton = false) {
     renderHanjinOrderList();
     if (fromButton) showToast("✅ 새 작업 오더 표시를 이 기기에서 끕니다.");
 }
-function getHanjinOrderAdminToken() {
-    try { return getStoredAdminSessionToken(); } catch (e) { return ""; }
-}
 async function loadHanjinWorkOrders(showToastOnError = false) {
     const token = getHanjinOrderAdminToken();
     const statusEl = document.getElementById("hanjinOrderModalStatus");
@@ -4042,9 +4072,9 @@ async function loadHanjinWorkOrders(showToastOnError = false) {
         if (statusEl) statusEl.textContent = "관리자 비밀번호를 입력해 주세요.";
         return false;
     }
-    if (statusEl) statusEl.textContent = "작업 오더를 불러오는 중...";
+    if (statusEl) statusEl.textContent = "밴드에서 작업 오더를 불러오는 중...";
     try {
-        const res = await fetchPortApiJson(`${HANJIN_ORDER_API}?view=posts`, {
+        const res = await fetchPortApiJson(HANJIN_ORDER_API, {
             headers: { "Accept": "application/json", "Authorization": `Bearer ${token}` }
         });
         if (res && res.status === 401) {
@@ -4064,14 +4094,14 @@ async function loadHanjinWorkOrders(showToastOnError = false) {
             // 열람했으므로 이 기기 기준 '확인'으로 기록합니다.
             markHanjinOrdersSeen(false);
             if (statusEl) statusEl.textContent = res.data.status === "waiting_for_band_credentials"
-                ? "밴드 연동 설정이 없습니다. 서버의 BAND_ACCESS_TOKEN·BAND_KEY 등록이 필요합니다. 열람 로그인만으로 밴드 계정이 연결되지는 않습니다."
+                ? "밴드 연동 설정이 없습니다. 서버의 BAND_ACCESS_TOKEN·BAND_KEY 등록이 필요합니다."
                 : res.data.status === "error"
-                    ? "밴드 수집에 실패했습니다. 관리자가 밴드 API 토큰·접근 권한과 서버 연결 상태를 확인해 주세요. 기존 수집 글은 유지됩니다."
+                    ? "밴드에서 글을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
                     : "";
             const syncedEl = document.getElementById("hanjinOrderSyncedAt");
             if (syncedEl) {
-                const syncedAt = formatHanjinOrderTime(Date.parse(String(res.data.updatedAt || "")));
-                syncedEl.textContent = syncedAt ? `마지막 수집 ${syncedAt}` : "";
+                const fetchedAt = formatHanjinOrderTime(Date.parse(String(res.data.fetchedAt || "")));
+                syncedEl.textContent = fetchedAt ? `방금 밴드에서 조회 · ${fetchedAt}` : "";
             }
             return true;
         }
@@ -4099,7 +4129,7 @@ function renderHanjinOrderList() {
     if (!posts.length) {
         const empty = document.createElement("div");
         empty.className = "hanjin-order-empty";
-        empty.textContent = "아직 수집된 작업 오더가 없습니다. 밴드에 새 글이 올라오면 5분 안에 여기에 표시됩니다.";
+        empty.textContent = "아직 등록된 작업 오더가 없습니다. ↻ 새로고침을 누르면 밴드에서 바로 다시 불러옵니다.";
         listEl.appendChild(empty);
         return;
     }
@@ -4142,9 +4172,8 @@ function openHanjinWorkOrder() {
     if (!modal) return;
     trackAppEvent('actions', 'hanjin_work_order_view');
     const statusEl = document.getElementById("hanjinOrderModalStatus");
-    if (statusEl) statusEl.textContent = "불러오는 중...";
+    if (statusEl) statusEl.textContent = "";
     modal.style.display = "flex";
-    fetchHanjinOrderMeta();
     let unlockedFlag = false;
     try { unlockedFlag = sessionStorage.getItem(HANJIN_ORDER_UNLOCKED_KEY) === "1" || isAdminSessionVerified; } catch (e) { }
     hanjinOrderUnlocked = Boolean(unlockedFlag && getHanjinOrderAdminToken());
@@ -4152,7 +4181,6 @@ function openHanjinWorkOrder() {
         loadHanjinWorkOrders();
     } else {
         showHanjinOrderPane(false);
-        if (statusEl) statusEl.textContent = "";
         const input = document.getElementById("hanjinOrderPasswordInput");
         if (input) { input.value = ""; setTimeout(() => input.focus(), 80); }
     }
@@ -4198,7 +4226,7 @@ async function unlockHanjinWorkOrder() {
 /**
  * 한진 작업 오더 잠금 해제 — 기존 관리자 인증 체계(/api/auth-session mode:'admin')를 그대로 씁니다.
  * 서버가 관리자 비밀번호(기존 값 + 공통 0346)를 검증하고 서명 토큰을 발급합니다.
- * 오프라인·정적 호스팅에서만 로컬 SHA-256 비교로 폴백하지만, 그 경우 서버 토큰이 없어 목록 조회는 되지 않습니다.
+ * 발급된 토큰은 이 브라우저(localStorage)에만 보관되고, 밴드 글 조회는 그 토큰이 있을 때만 요청합니다.
  */
 async function verifyHanjinOrderAdminPassword(rawPassword) {
     try {
@@ -4235,16 +4263,17 @@ async function verifyHanjinOrderAdminPassword(rawPassword) {
 }
 function initHanjinWorkOrder() {
     if (!document.getElementById("hanjinOrderBlock")) return;
+    // 관리자 세션이 남아 있는 기기에서만 1회 조회합니다(없으면 잠금 상태로만 표시).
     fetchHanjinOrderMeta();
-    if (hanjinOrderPollTimer) clearInterval(hanjinOrderPollTimer);
-    hanjinOrderPollTimer = setInterval(() => {
+    if (hanjinOrderRefreshTimer) clearInterval(hanjinOrderRefreshTimer);
+    // 2분 갱신은 '작업 오더 창을 열어 둔 동안'에만 — 그 외에는 밴드 API 를 호출하지 않습니다.
+    hanjinOrderRefreshTimer = setInterval(() => {
         if (document.hidden) return;
         const modal = document.getElementById("hanjinOrderModal");
         if (hanjinOrderUnlocked && modal && modal.style.display === "flex") loadHanjinWorkOrders();
-        else fetchHanjinOrderMeta();
-    }, HANJIN_ORDER_POLL_MS);
+    }, HANJIN_ORDER_REFRESH_MS);
     document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) fetchHanjinOrderMeta();
+        if (!document.hidden && getHanjinOrderAdminToken()) fetchHanjinOrderMeta();
     });
 }
 

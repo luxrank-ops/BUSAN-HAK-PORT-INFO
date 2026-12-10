@@ -22,12 +22,12 @@ const wrangler = parseJsonc(read('wrangler.jsonc'));
 const worker = read('worker/index.ts');
 const crons = wrangler.triggers?.crons ?? [];
 
-test('wrangler.jsonc 에 5분 크론(*/5 * * * *)이 등록되어 있다', () => {
-  // 2026-11-29: Cloudflare Free 플랜의 크론 5개 제한 때문에 기존 매시간 '5 * * * *' 을
-  //   5분 크론으로 합쳤습니다. 정각(:00 UTC) 실행에서 기존 선박 스케줄 감시도 함께 돕니다.
-  assert.ok(crons.includes('*/5 * * * *'), "5분 크론 '*/5 * * * *' 이 없습니다");
+test('wrangler.jsonc 에 매시간 선박 스케줄 감시 크론(5 * * * *)이 등록되어 있다', () => {
+  // 2026-12-10: 밴드 약관 준수로 5분 크론('*/5 * * * *', 한진 작업 오더 수집)을 없애고
+  //   매시간 선박 스케줄 감시 크론을 되돌렸습니다. 밴드 글은 관리자 열람 시점에 1회 호출합니다.
+  assert.ok(crons.includes('5 * * * *'), "매시간 크론 '5 * * * *' 이 없습니다");
+  assert.ok(!crons.includes('*/5 * * * *'), "밴드 수집용 5분 크론 '*/5 * * * *' 이 남아 있습니다");
   assert.ok(!crons.includes('*/10 * * * *'), "이전 10분 크론 '*/10 * * * *' 이 남아 있습니다");
-  assert.ok(!crons.includes('5 * * * *'), "합쳐진 '5 * * * *' 크론이 남아 있습니다");
   assert.ok(crons.length <= 5, 'Cloudflare Workers Free 플랜은 계정당 Cron Trigger 5개까지입니다');
 });
 
@@ -54,8 +54,8 @@ test('worker scheduled 핸들러가 모든 크론을 /api/cron/* 로 매핑한�
   for (const cron of crons) {
     assert.ok(table.includes(`'${cron}'`), `CRON_TASKS 에 '${cron}' 매핑이 없습니다`);
   }
-  assert.match(table, /'\*\/5 \* \* \* \*':\s*'\/api\/cron\/hanjin-work-orders'/, '5분 크론은 한진 작업 오더 수집을 호출해야 합니다');
-  assert.match(worker, /'\/api\/cron\/schedule-watch'/, '정각 실행에서 선박 스케줄 감시도 함께 호출해야 합니다');
+  assert.match(table, /'5 \* \* \* \*':\s*'\/api\/cron\/schedule-watch'/, '매시간 크론은 선박 스케줄 감시를 호출해야 합니다');
+  assert.doesNotMatch(table, /hanjin/, '밴드 글 수집 크론은 없어졌습니다(관리자 열람 시점 1회 호출)');
 });
 
 test('선박 스케줄 감시 워크플로는 대상 URL 을 저장소 variable 로 덮어쓸 수 있다', () => {

@@ -3,7 +3,7 @@
 // 사유 소프트웨어입니다. 저작권자의 사전 서면 동의 없이 복제·배포·수정·2차적 저작물 작성·
 // 역분석·디컴파일을 할 수 없습니다. 자세한 내용은 저장소의 LICENSE 파일을 참고하세요.
 // ============================================================================
-const CACHE_VERSION = "busan-hak-port-v2027.134";
+const CACHE_VERSION = "busan-hak-port-v2027.135";
 // 실제로 화면에 로드되는 자산만 프리캐시합니다 (A-3).
 // A-1 (2026-10-17): index.html 의 인라인 스타일·스크립트를 외부 파일(css/app.css + js/*) 로
 // 분리했습니다. ?v= 버전 쿼리와 server.ts 의 immutable 헤더가 함께 작용해 변경이 없으면
@@ -20,23 +20,23 @@ const STATIC_PRECACHE_ASSETS = [
   "/manifest.json",
   "/favicon.ico",
   "/icon-192.png",
-  "/css/app.css?v=2027.134",
-  "/js/notifications.js?v=2027.134",
-  "/js/legacy-cutover.js?v=2027.134",
-  "/js/board-likes.js?v=2027.134",
-  "/js/app.js?v=2027.134",
-  "/js/roster-engine.js?v=2027.134",
-  "/js/leader-access.js?v=2027.134",
-  "/js/ships-board.js?v=2027.134",
-  "/js/tab-views.js?v=2027.134",
-  "/js/terminal-as.js?v=2027.134",
-  "/js/want-board.js?v=2027.134",
-  "/js/domain-migration.js?v=2027.134",
-  "/js/overlay-guard.js?v=2027.134",
-  "/js/rain-float.js?v=2027.134",
-  "/js/nan-work-alert.js?v=2027.134",
-  "/js/event-ship.js?v=2027.134",
-  "/css/event-ship.css?v=2027.134"
+  "/css/app.css?v=2027.135",
+  "/js/notifications.js?v=2027.135",
+  "/js/legacy-cutover.js?v=2027.135",
+  "/js/board-likes.js?v=2027.135",
+  "/js/app.js?v=2027.135",
+  "/js/roster-engine.js?v=2027.135",
+  "/js/leader-access.js?v=2027.135",
+  "/js/ships-board.js?v=2027.135",
+  "/js/tab-views.js?v=2027.135",
+  "/js/terminal-as.js?v=2027.135",
+  "/js/want-board.js?v=2027.135",
+  "/js/domain-migration.js?v=2027.135",
+  "/js/overlay-guard.js?v=2027.135",
+  "/js/rain-float.js?v=2027.135",
+  "/js/nan-work-alert.js?v=2027.135",
+  "/js/event-ship.js?v=2027.135",
+  "/css/event-ship.css?v=2027.135"
 ];
 
 self.addEventListener("install", (event) => {
