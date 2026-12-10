@@ -62,11 +62,11 @@ test('크론 경로 → 자동화 작업 키 매핑', () => {
 test('헬스 판단: 기록 없음은 unknown, 오래된 성공은 stale', () => {
   const now = Date.parse('2026-12-07T12:00:00Z');
   const r = evaluateAutomationHealth({
-    hanjinWorkOrders: { lastRunAt: '2026-12-07T11:55:00Z', lastSuccessAt: '2026-12-07T11:55:00Z' },
+    scheduleWatcher: { lastRunAt: '2026-12-07T11:55:00Z', lastSuccessAt: '2026-12-07T11:55:00Z' },
     autoCleanup: { lastRunAt: '2026-12-05T03:00:00Z', lastSuccessAt: '2026-12-05T03:00:00Z' },
     dailyInspection: { lastRunAt: '2026-12-07T10:00:00Z', lastSuccessAt: null, lastError: 'boom' }
   }, now - 60_000, now);
-  assert.equal(r.tasks.hanjinWorkOrders.stale, false);
+  assert.equal(r.tasks.scheduleWatcher.stale, false);
   assert.ok(r.stale.includes('autoCleanup'));
   assert.ok(r.stale.includes('dailyInspection'));
   assert.ok(r.failing.includes('dailyInspection'));
@@ -77,7 +77,7 @@ test('헬스 판단: 기록 없음은 unknown, 오래된 성공은 stale', () =>
 test('/api/health 는 Firestore system_status 기록으로 상태를 판단한다', async () => {
   const iso = new Date().toISOString();
   const entry = { lastRunAt: iso, lastSuccessAt: iso, lastError: null };
-  store['system_status/automation'] = { hanjinWorkOrders: entry, scheduleWatcher: entry, autoCleanup: entry, dailyInspection: entry, weeklyBackup: entry, weeklySelfCheck: entry };
+  store['system_status/automation'] = { scheduleWatcher: entry, autoCleanup: entry, dailyInspection: entry, weeklyBackup: entry, weeklySelfCheck: entry };
   const res = await fetch(`${baseUrl}/api/health`);
   const body = await res.json();
   assert.equal(body.ok, true);
