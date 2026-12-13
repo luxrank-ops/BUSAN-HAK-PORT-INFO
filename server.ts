@@ -4276,9 +4276,11 @@ function bayplanProxyRewriteUrl(raw: string, base: URL): string {
 }
 function bayplanProxyRewriteHtml(html: string, base: URL): string {
   return html.replace(/(href|src|action|poster|data-src|data-href)\s*=\s*("([^"]*)"|'([^']*)')/gi,
-    (_m, attr, q, d1, d2) => {
+    (_m, attr, _q, d1, d2) => {
       const val = d1 != null ? d1 : d2;
-      return `${attr}=${q}${bayplanProxyRewriteUrl(val, base)}${q}`;
+      // 캡처한 q 는 따옴표까지 포함하므로, 따옴표만 다시 골라 속성이 깨지지 않게 합니다.
+      const quote = d1 != null ? '"' : "'";
+      return `${attr}=${quote}${bayplanProxyRewriteUrl(val, base)}${quote}`;
     });
 }
 function bayplanProxyRewriteCss(css: string, base: URL): string {
