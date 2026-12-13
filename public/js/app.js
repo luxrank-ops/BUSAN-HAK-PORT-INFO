@@ -3557,27 +3557,28 @@ async function editTickerMsg(type, index) {
     }
 }
 // ── 외부 사이트(베이플랜 등) 열기 — 아이폰 사파리 호환 (2026-12-13) ──
-// 학포트는 HTTPS 로 서빙되는데 베이플랜은 http:// 이라, 아이폰 사파리에서
-// window.open / target=_blank 팝업이 차단되어 "사이트 연결 안 됨"이 뜹니다.
-// → iOS 에선 안내 시트를 띄워 '이 탭에서 열기(location.href)' 로 확실히 연결합니다.
+// 학포트는 HTTPS 로 서빙되는데 베이플랜은 http://(또는 잘못된 인증서의 https://)라,
+// 아이폰 사파리가 HTTPS→HTTP 다운그레이드를 차단해 빈 화면이 뜹니다.
+// → HTTPS 페이지에서 http:// 외부 링크는 같은 출처의 HTTPS 프록시(/api/bayplan)를
+//    경유해 엽니다. 데스크톱/안드로이드는 새 탭, 아이폰은 현재 탭에서 바로 연결됩니다.
 function openExternal(rawUrl, label) {
     const url = String(rawUrl || "").trim();
     if (!url) return false;
-    const isIOS = detectVisitorDeviceKey() === "ios";
     const pageHttps = location.protocol === "https:";
     const urlHttp = /^https?:\/\//i.test(url) && url.toLowerCase().indexOf("http://") === 0;
-    // 아이폰 + HTTPS 페이지 + HTTP 외부 링크: 새 탭 팝업이 사파리에 의해 차단되어
-    // 시트→'이 탭에서 열기' 두 번 누르지 않아도 되게, 한 번에 현재 탭에서 바로 연결합니다.
-    if (isIOS && pageHttps && urlHttp) {
-        window.location.href = url;
+    // HTTPS 페이지 + HTTP 외부 링크 → 같은 출처 HTTPS 프록시 경유(아이폰 차단 우회)
+    const target = (pageHttps && urlHttp) ? ("/api/bayplan?url=" + encodeURIComponent(url)) : url;
+    const isIOS = detectVisitorDeviceKey() === "ios";
+    if (isIOS) {
+        window.location.href = target; // 아이폰은 현재 탭 이동이 가장 확실함
         return false;
     }
     let ok = false;
-    try { const w = window.open(url, "_blank", "noopener"); if (w) ok = true; } catch (e) {}
+    try { const w = window.open(target, "_blank", "noopener"); if (w) ok = true; } catch (e) {}
     if (!ok) {
         try {
             const a = document.createElement("a");
-            a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+            a.href = target; a.target = "_blank"; a.rel = "noopener noreferrer";
             (document.body || document.documentElement).appendChild(a);
             a.click();
             (document.body || document.documentElement).removeChild(a);
