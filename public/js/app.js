@@ -3566,8 +3566,10 @@ function openExternal(rawUrl, label) {
     const isIOS = detectVisitorDeviceKey() === "ios";
     const pageHttps = location.protocol === "https:";
     const urlHttp = /^https?:\/\//i.test(url) && url.toLowerCase().indexOf("http://") === 0;
+    // 아이폰 + HTTPS 페이지 + HTTP 외부 링크: 새 탭 팝업이 사파리에 의해 차단되어
+    // 시트→'이 탭에서 열기' 두 번 누르지 않아도 되게, 한 번에 현재 탭에서 바로 연결합니다.
     if (isIOS && pageHttps && urlHttp) {
-        showExtFallback(url, label);
+        window.location.href = url;
         return false;
     }
     let ok = false;
