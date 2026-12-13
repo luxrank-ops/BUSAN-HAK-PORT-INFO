@@ -3721,7 +3721,7 @@ const terminalQuickConfig = {
         chart: "https://www.hjnc.co.kr/esvc/vessel/berthScheduleG",
         status: "https://www.hjnc.co.kr/esvc/vessel/vesselStatus",
         mealLabel: "한진 식단",
-        bayplan: "http://bayplan.hjnc.co.kr",
+        bayplan: "https://bayplan.hjnc.co.kr",
         bus: true
     },
     bnct: {
