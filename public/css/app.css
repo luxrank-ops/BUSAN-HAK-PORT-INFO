@@ -5791,3 +5791,29 @@ body.dark-mode .nan-work-float .rain-float-cta:hover { color: var(--orange-200);
     .hanjin-quick-pair > .terminal-btn { font-size: var(--fs-3) !important; padding: var(--sp-8) var(--sp-2) !important; }
     .hanjin-order-title { font-size: var(--fs-7); }
 }
+
+/* ── 외부 사이트(베이플랜) 연결 안내 시트 — 아이폰 사파리 호환 (2026-12-13) ── */
+.ext-fallback { position: fixed; inset: 0; z-index: var(--z-modal-lock); display: flex; align-items: flex-end; justify-content: center; }
+.ext-fallback.hidden { display: none !important; }
+.ext-fallback-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.6); }
+.ext-fallback-sheet {
+    position: relative; width: 100%; max-width: 520px; background: var(--card-bg, #fff);
+    color: var(--text-main, #1f2937); border-radius: var(--radius-3xl) var(--radius-3xl) 0 0;
+    padding: var(--sp-24) var(--sp-20) calc(var(--sp-20) + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 30px rgba(0,0,0,0.25); box-sizing: border-box;
+    animation: extFallbackUp var(--dur-200) ease;
+}
+@keyframes extFallbackUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.ext-fallback-title { font-size: var(--fs-7, 1.05rem); font-weight: var(--fw-black, 900); color: var(--primary, #0f2557); margin-bottom: var(--sp-8); }
+.ext-fallback-msg { font-size: var(--fs-6, 0.92rem); line-height: var(--lh-2, 1.5); margin-bottom: var(--sp-12); color: var(--text-sub, #4b5563); }
+.ext-fallback-url { display: block; font-size: var(--fs-5, 0.85rem); word-break: break-all; color: var(--blue-600, #2563eb); text-decoration: underline; margin-bottom: var(--sp-16); }
+.ext-fallback-actions { display: flex; flex-direction: column; gap: var(--sp-10); }
+.ext-fallback-btn {
+    width: 100%; padding: var(--sp-14) var(--sp-16); border-radius: var(--radius-xl); border: 1.5px solid var(--border, #d1d5db);
+    font-size: var(--fs-7, 1rem); font-weight: var(--fw-bold, 700); background: #f3f4f6; color: var(--text-main, #1f2937);
+    cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.ext-fallback-btn.primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: #1d4ed8; color: #fff; }
+.ext-fallback-btn.ghost { background: transparent; color: var(--text-sub, #6b7280); border-color: transparent; }
+.ext-fallback-btn:active { transform: scale(0.98); }
+.ext-fallback-hint { margin-top: var(--sp-14); font-size: var(--fs-3, 0.7rem); color: var(--text-sub, #9ca3af); line-height: var(--lh-2, 1.5); }

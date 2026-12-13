@@ -3556,9 +3556,75 @@ async function editTickerMsg(type, index) {
         showToast("수정되었습니다.");
     }
 }
+// ── 외부 사이트(베이플랜 등) 열기 — 아이폰 사파리 호환 (2026-12-13) ──
+// 학포트는 HTTPS 로 서빙되는데 베이플랜은 http:// 이라, 아이폰 사파리에서
+// window.open / target=_blank 팝업이 차단되어 "사이트 연결 안 됨"이 뜹니다.
+// → iOS 에선 안내 시트를 띄워 '이 탭에서 열기(location.href)' 로 확실히 연결합니다.
+function openExternal(rawUrl, label) {
+    const url = String(rawUrl || "").trim();
+    if (!url) return false;
+    const isIOS = detectVisitorDeviceKey() === "ios";
+    const pageHttps = location.protocol === "https:";
+    const urlHttp = /^https?:\/\//i.test(url) && url.toLowerCase().indexOf("http://") === 0;
+    if (isIOS && pageHttps && urlHttp) {
+        showExtFallback(url, label);
+        return false;
+    }
+    let ok = false;
+    try { const w = window.open(url, "_blank", "noopener"); if (w) ok = true; } catch (e) {}
+    if (!ok) {
+        try {
+            const a = document.createElement("a");
+            a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+            (document.body || document.documentElement).appendChild(a);
+            a.click();
+            (document.body || document.documentElement).removeChild(a);
+            ok = true;
+        } catch (e) {}
+    }
+    if (!ok) showExtFallback(url, label);
+    return false;
+}
+function showExtFallback(url, label) {
+    const box = document.getElementById("extFallback");
+    if (!box) { // 폴백 DOM 이 없으면 최소한 복사 토스트
+        if (navigator.clipboard) navigator.clipboard.writeText(url).catch(function () {});
+        showToast("🔗 " + (label || "외부 사이트") + " : " + url);
+        return;
+    }
+    document.getElementById("extFallbackTitle").textContent = (label || "외부 사이트") + " 연결";
+    document.getElementById("extFallbackMsg").textContent =
+        "아이폰 사파리에서 새 탭이 차단되었습니다. 아래 버튼으로 직접 열거나 링크를 복사하세요.";
+    const urlEl = document.getElementById("extFallbackUrl");
+    urlEl.href = url; urlEl.textContent = url; urlEl.onclick = function () { closeExtFallback(); };
+    document.getElementById("extFallbackOpen").onclick = function () {
+        closeExtFallback();
+        window.location.href = url;
+    };
+    document.getElementById("extFallbackCopy").onclick = function () {
+        const btn = this;
+        const restore = function (m) { btn.textContent = m; setTimeout(function () { btn.textContent = "📋 링크 복사"; }, 1800); };
+        const legacy = function () {
+            try {
+                const t = document.createElement("textarea");
+                t.value = url; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.top = "-1000px"; t.style.opacity = "0";
+                document.body.appendChild(t); t.select(); t.setSelectionRange(0, url.length);
+                const r = document.execCommand("copy"); document.body.removeChild(t); return r;
+            } catch (e) { return false; }
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function () { restore("✓ 복사됨"); }, function () { if (legacy()) restore("✓ 복사됨"); else restore("길게 눌러 복사"); });
+        } else if (legacy()) { restore("✓ 복사됨"); } else { restore("길게 눌러 복사"); }
+    };
+    box.classList.remove("hidden");
+}
+function closeExtFallback() {
+    const box = document.getElementById("extFallback");
+    if (box) box.classList.add("hidden");
+}
 function openAllBayPlan() {
     trackAppEvent('actions', 'bay_plan');
-    window.open("http://112.163.71.98:8080/webits/bayplan", "_blank"); 
+    openExternal("http://112.163.71.98:8080/webits/bayplan", "ALL BAY PLAN");
 }
 const terminalTickerLabels = { t1: "1항업", t2: "2항업", t3: "3항업" };
 function renderSectionTickerText(sectionId, message) {
@@ -3760,7 +3826,7 @@ function renderFavoriteQuickBar() {
         if (!cfg) return "";
         const extraBtns = [];
         if (cfg.bayplan) {
-            extraBtns.push(`<a href="${cfg.bayplan}" target="_blank" rel="noopener noreferrer" class="fav-quick-btn extra">🧩 베이</a>`);
+            extraBtns.push(`<button type="button" class="fav-quick-btn extra" onclick="openExternal('${cfg.bayplan}','${cfg.short} 베이플랜')">🧩 베이</button>`);
         }
         if (cfg.bus) {
             extraBtns.push(`<button type="button" class="fav-quick-btn extra" onclick="openBusSchedule('${id}')">🚌 셔틀</button>`);

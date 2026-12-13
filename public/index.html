@@ -39,12 +39,12 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.135">
-    <link rel="stylesheet" href="./css/event-ship.css?v=2027.135">
+    <link rel="stylesheet" href="./css/app.css?v=2027.136">
+    <link rel="stylesheet" href="./css/event-ship.css?v=2027.136">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.135"></script>
+<script src="./js/notifications.js?v=2027.136"></script>
 <!-- 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST. 본문 파싱 전에 판정합니다. -->
-<script src="./js/legacy-cutover.js?v=2027.135"></script></head>
+<script src="./js/legacy-cutover.js?v=2027.136"></script></head>
 <body data-app-view="legacy">
 <!-- 🚫 옛 주소 서비스 종료 안내 (2026-12-01 00:00 KST ~) — 이 주소로는 앱을 쓰지 않고 정중한 안내만 보여 줍니다.
      신 주소 URL·링크·닫기 버튼은 넣지 않습니다(사용자 지시 2026-11-30). 표시 여부는 js/legacy-cutover.js 가 켭니다. -->
@@ -799,7 +799,7 @@
                         <a href="https://www.hjnc.co.kr/esvc/vessel/berthScheduleG" target="_blank" class="terminal-btn">차트</a>
                         <a href="https://www.hjnc.co.kr/esvc/vessel/vesselStatus" target="_blank" class="terminal-btn">현황</a>
                         <div style="grid-column: 1 / -1; display: flex; gap: 5px; margin-top: 4px;">
-                            <a href="http://bayplan.hjnc.co.kr" target="_blank" class="terminal-btn" style="flex: 1; margin: 0; background: linear-gradient(135deg, #fffbeb, #fef3c7); border: 2px solid #d97706; color: #92400e;">🧩 BAY PLAN</a>
+                            <a href="http://bayplan.hjnc.co.kr" target="_blank" rel="noopener noreferrer" class="terminal-btn" style="flex: 1; margin: 0; background: linear-gradient(135deg, #fffbeb, #fef3c7); border: 2px solid #d97706; color: #92400e;" onclick="return openExternal('http://bayplan.hjnc.co.kr','한진 베이플랜')">🧩 BAY PLAN</a>
                             <!-- [교체할 버튼 코드] -->
 <button onclick="verifyLeaderAccess(event)" class="terminal-btn" style="flex: 1; margin: 0; background: linear-gradient(135deg, #e0f2fe, #bae6fd); border: 2px solid #0284c7; color: #0369a1;">📅 조장 근무일</button>
                         </div>
@@ -1931,6 +1931,20 @@
 </button>
 
 <div id="toast">알림</div>
+<div id="extFallback" class="ext-fallback hidden" role="dialog" aria-modal="true" aria-labelledby="extFallbackTitle">
+    <div class="ext-fallback-backdrop" onclick="closeExtFallback()"></div>
+    <div class="ext-fallback-sheet">
+        <div class="ext-fallback-title" id="extFallbackTitle">외부 사이트 연결</div>
+        <div class="ext-fallback-msg" id="extFallbackMsg"></div>
+        <a id="extFallbackUrl" class="ext-fallback-url" target="_blank" rel="noopener noreferrer"></a>
+        <div class="ext-fallback-actions">
+            <button type="button" class="ext-fallback-btn primary" id="extFallbackOpen">🌐 이 탭에서 열기</button>
+            <button type="button" class="ext-fallback-btn" id="extFallbackCopy">📋 링크 복사</button>
+            <button type="button" class="ext-fallback-btn ghost" onclick="closeExtFallback()">닫기</button>
+        </div>
+        <div class="ext-fallback-hint">아이폰 사파리에서 새 탭이 차단될 때 사용하세요. '이 탭에서 열기'는 학포트 탭에서 벗어납니다.</div>
+    </div>
+</div>
 
 <!-- 💡 운영자에게 바란다 — 전문 게시판 (전체 화면 모달) -->
 <div id="wantBoardOverlay" class="want-board-overlay" onclick="closeWantBoard()">
@@ -2340,24 +2354,24 @@
 </div>
 
 <!-- ❤️ 게시판 좋아요 공통 모듈 (app.js 가 렌더링할 때 window.BoardLikesCore 를 씁니다 · 먼저 로드해야 합니다) -->
-<script src="./js/board-likes.js?v=2027.135"></script>
-<script src="./js/app.js?v=2027.135"></script>
-<script src="./js/roster-engine.js?v=2027.135"></script>
+<script src="./js/board-likes.js?v=2027.136"></script>
+<script src="./js/app.js?v=2027.136"></script>
+<script src="./js/roster-engine.js?v=2027.136"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.135"></script>
+<script src="./js/leader-access.js?v=2027.136"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.135"></script>
+<script src="./js/ships-board.js?v=2027.136"></script>
 
-<script src="./js/tab-views.js?v=2027.135"></script>
-<script src="./js/terminal-as.js?v=2027.135"></script>
-<script src="./js/want-board.js?v=2027.135"></script>
-<script src="./js/domain-migration.js?v=2027.135"></script>
-<script src="./js/overlay-guard.js?v=2027.135"></script>
-<script src="./js/rain-float.js?v=2027.135"></script>
-<script src="./js/nan-work-alert.js?v=2027.135"></script>
-<script src="./js/event-ship.js?v=2027.135"></script>
+<script src="./js/tab-views.js?v=2027.136"></script>
+<script src="./js/terminal-as.js?v=2027.136"></script>
+<script src="./js/want-board.js?v=2027.136"></script>
+<script src="./js/domain-migration.js?v=2027.136"></script>
+<script src="./js/overlay-guard.js?v=2027.136"></script>
+<script src="./js/rain-float.js?v=2027.136"></script>
+<script src="./js/nan-work-alert.js?v=2027.136"></script>
+<script src="./js/event-ship.js?v=2027.136"></script>
 </body>
 </html>
 
