@@ -4252,6 +4252,126 @@ app.get('/api/config', (_req, res) => {
   });
 });
 
+// ── 베이플랜 HTTPS 동일출처 프록시 (iOS 사파리 HTTP 다운그레이드 차단 우회, 2026-12-13) ──
+// 학포트는 HTTPS 인데 베이플랜은 http://(또는 잘못된 인증서의 https://)라 아이폰 사파리가
+// 연결을 차단(빈 화면)합니다. 서버가 대신 받아와(TLS 인증서 검증 해제) HTTPS 로 다시 내보내
+// iOS 도 같은 출처 HTTPS 로 열리게 합니다. 화이트리스트 외 호스트는 절대 프록시하지 않습니다(SSRF 방지).
+const BAYPLAN_PROXY_HOSTS = ['bayplan.hjnc.co.kr', '112.163.71.98:8080'];
+function bayplanProxyIsAllowed(u: URL): boolean {
+  if (!/^https?:$/i.test(u.protocol)) return false;
+  return BAYPLAN_PROXY_HOSTS.includes(u.host);
+}
+function bayplanProxyHref(target: URL): string {
+  return '/api/bayplan?url=' + encodeURIComponent(target.toString());
+}
+function bayplanProxyRewriteUrl(raw: string, base: URL): string {
+  const s = String(raw).trim();
+  if (!s) return raw;
+  if (/^(data:|blob:|mailto:|tel:|#|about:)/i.test(s)) return raw;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^https?:/i.test(s)) return raw; // 비 http(s) 스킴
+  let abs: URL;
+  try { abs = new URL(s, base); } catch { return raw; }
+  if (!bayplanProxyIsAllowed(abs)) return raw;
+  return bayplanProxyHref(abs);
+}
+function bayplanProxyRewriteHtml(html: string, base: URL): string {
+  return html.replace(/(href|src|action|poster|data-src|data-href)\s*=\s*("([^"]*)"|'([^']*)')/gi,
+    (_m, attr, q, d1, d2) => {
+      const val = d1 != null ? d1 : d2;
+      return `${attr}=${q}${bayplanProxyRewriteUrl(val, base)}${q}`;
+    });
+}
+function bayplanProxyRewriteCss(css: string, base: URL): string {
+  return css.replace(/url\(\s*('([^']*)'|"([^"]*)"|([^)]*))\s*\)/gi, (m, _a, d1, d2, d3) => {
+    const val = (d1 != null ? d1 : d2 != null ? d2 : d3) || '';
+    const quote = m.includes("'") ? "'" : m.includes('"') ? '"' : '';
+    return `url(${quote}${bayplanProxyRewriteUrl(val.trim(), base)}${quote})`;
+  });
+}
+function readRawBody(req: import('node:http').IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', () => resolve(Buffer.alloc(0)));
+  });
+}
+app.all('/api/bayplan', async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => {
+  try {
+    const rawUrl = String((req as any).query?.url || '').trim();
+    if (!rawUrl) { res.statusCode = 400; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end('url required'); return; }
+    let target: URL;
+    try { target = new URL(rawUrl); } catch { res.statusCode = 400; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end('invalid url'); return; }
+    if (!bayplanProxyIsAllowed(target)) { res.statusCode = 403; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end('blocked host'); return; }
+
+    const method = (req.method || 'GET').toUpperCase();
+    const bodyBuf = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await readRawBody(req);
+    const ah = req.headers;
+    const fwd: Record<string, string> = {};
+    (['accept', 'accept-language', 'user-agent', 'cookie', 'referer'] as const).forEach((k) => { if (ah[k]) fwd[k] = String(ah[k]); });
+    fwd['accept-encoding'] = 'identity'; // 압축 응답은 재작성 전 미리 풀지 않도록 비압축 요청
+
+    const isHttps = target.protocol === 'https:';
+    const lib = isHttps ? https : http;
+    const agent = isHttps ? hjncAgent : httpKeepAliveAgent;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+
+    const upstream = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+      const r = lib.request({
+        method,
+        hostname: target.hostname,
+        port: target.port || (isHttps ? 443 : 80),
+        path: target.pathname + target.search,
+        headers: fwd,
+        agent
+      }, (resp) => resolve(resp));
+      r.on('error', reject);
+      if (bodyBuf.length) r.write(bodyBuf);
+      r.end();
+    });
+    clearTimeout(timer);
+
+    const status = upstream.statusCode || 502;
+    if (status >= 300 && status < 400) {
+      const loc = upstream.headers.location;
+      let outLoc = loc;
+      if (loc) { try { const lu = new URL(loc, target); if (bayplanProxyIsAllowed(lu)) outLoc = bayplanProxyHref(lu); } catch { /* keep */ } }
+      res.statusCode = status;
+      if (outLoc) res.setHeader('Location', outLoc);
+      res.setHeader('Cache-Control', 'no-store');
+      res.end();
+      return;
+    }
+
+    const ct = String(upstream.headers['content-type'] || '');
+    res.statusCode = status;
+    if (upstream.headers['content-type']) res.setHeader('Content-Type', upstream.headers['content-type'] as string);
+    if (upstream.headers['set-cookie']) res.setHeader('Set-Cookie', upstream.headers['set-cookie'] as unknown as string);
+    res.setHeader('Cache-Control', 'no-store');
+    res.removeHeader('content-encoding'); // 재작성하므로 원본 압축 해제 필요
+    res.removeHeader('content-length');
+
+    const isText = /text\/html|text\/css|application\/(javascript|json)|text\/(plain|xml)/i.test(ct);
+    if (isText) {
+      const chunks: Buffer[] = [];
+      upstream.on('data', (c: Buffer) => chunks.push(c));
+      upstream.on('end', () => {
+        let text = Buffer.concat(chunks).toString('utf8');
+        if (/text\/html/i.test(ct)) text = bayplanProxyRewriteHtml(text, target);
+        else if (/text\/css/i.test(ct)) text = bayplanProxyRewriteCss(text, target);
+        res.end(text);
+      });
+      upstream.on('error', () => { try { res.statusCode = 502; res.end('upstream error'); } catch { /* noop */ } });
+    } else {
+      upstream.pipe(res);
+      upstream.on('error', () => { try { res.destroy(); } catch { /* noop */ } });
+    }
+  } catch (e: any) {
+    try { res.statusCode = 502; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.end('proxy error: ' + (e?.message || e)); } catch { /* noop */ }
+  }
+});
+
 // 🔐 화면 잠금 해제 — PIN 을 브라우저 소스에서 완전히 분리합니다.
 // 저장소·배포 번들에는 PIN 이 존재하지 않고, 서버 환경변수 SCREEN_LOCK_PIN 만이 정답입니다.
 app.post('/api/screen-unlock', (req, res) => {
