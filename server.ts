@@ -2082,6 +2082,105 @@ export async function deliverActiveEmergencyNoticeNotifications(expectedRevision
   return created;
 }
 
+interface ScheduleAlert {
+  vslId: string;
+  terminal: string;
+  vesselName: string;
+  title: string;
+  message: string;
+  changes: any[];
+  departureFields: Record<string, any>;
+  departureAt: string;
+  departureAtMs: number | null;
+  localDate: string;
+  eventSignature: string;
+}
+
+/** 일정 변경 알림 문서 1건(저장 대상 + 푸시 발송 정보). */
+export interface ScheduleNotificationEntry {
+  ref: any;
+  userId: string;
+  profile: Record<string, any>;
+  title: string;
+  body: string;
+  data: Record<string, any>;
+}
+
+/** 이번 회차에 보낼 FCM 푸시 상한 — 서브요청 한도(Cloudflare Workers) 안에서 회차를 끝내기 위한 안전장치. */
+const SCHEDULE_PUSH_BUDGET_PER_RUN = Math.max(0, Number(process.env.SCHEDULE_PUSH_BUDGET_PER_RUN) || 1500);
+
+/**
+ * 일정 변경 알림 문서를 한꺼번에 저장합니다.
+ * 이미 있는 문서 ID(같은 이벤트로 이미 보낸 알림)는 건너뛰고 남은 것만 batch.create 로 400건씩 저장합니다.
+ *
+ * 2026-12-13~14 장애: 사용자별 runTransaction(문서 읽기 + 쓰기 = 서브요청 3회)은 변동 선박이 많은
+ * 회차에 Workers 서브요청 한도를 넘겨, 알림도 실행 기록(system_status/automation)도 남기지 못했습니다.
+ * → /api/health 가 scheduleWatcher 를 stale 로 표시하고 다음 회차가 같은 변동을 다시 감지해 회복되지 않았습니다.
+ */
+export async function createScheduleNotificationDocs(
+  firestore: any,
+  entries: ScheduleNotificationEntry[]
+): Promise<ScheduleNotificationEntry[]> {
+  if (!entries.length) return [];
+  const existingIds = new Set<string>();
+  const READ_CHUNK = 300;
+  if (typeof firestore.getAll === 'function') {
+    for (let i = 0; i < entries.length; i += READ_CHUNK) {
+      const chunk = entries.slice(i, i + READ_CHUNK);
+      const snaps = await firestore.getAll(...chunk.map((entry) => entry.ref));
+      for (const snap of snaps || []) {
+        if (snap?.exists) existingIds.add(String(snap.id || ''));
+      }
+    }
+  } else if (typeof firestore.existingDocIds === 'function') {
+    const ids = await firestore.existingDocIds(entries.map((entry) => ({ path: entry.ref.path, id: entry.ref.id })));
+    for (const id of ids) existingIds.add(String(id));
+  } else {
+    for (const entry of entries) {
+      const snap = await entry.ref.get();
+      if (snap?.exists) existingIds.add(String(entry.ref.id || ''));
+    }
+  }
+
+  const fresh = entries.filter((entry) => !existingIds.has(String(entry.ref.id || '')));
+  for (let i = 0; i < fresh.length; i += 400) {
+    const chunk = fresh.slice(i, i + 400);
+    try {
+      const batch = firestore.batch();
+      for (const entry of chunk) batch.create(entry.ref, entry.data);
+      await batch.commit();
+    } catch (batchErr: any) {
+      // 다른 회차가 같은 알림을 먼저 만들었을 수 있습니다 — 문서별로 다시 시도하고 중복만 건너뜁니다.
+      console.warn('[NOTIFICATION] 일정 알림 일괄 저장 실패, 문서별 재시도:', batchErr?.message || batchErr);
+      for (const entry of chunk) {
+        try {
+          await entry.ref.create(entry.data);
+        } catch {
+          // 이미 존재 = 같은 이벤트로 이미 보낸 알림 → 중복 발송하지 않습니다.
+        }
+      }
+    }
+  }
+  return fresh;
+}
+
+/** 새로 만든 알림에 대해서만 FCM 푸시를 보냅니다(회차당 상한 적용, 초과분은 알림센터에만 저장). */
+export async function deliverScheduleNotifications(entries: ScheduleNotificationEntry[]): Promise<number> {
+  if (!entries.length) return 0;
+  const targets = entries.slice(0, SCHEDULE_PUSH_BUDGET_PER_RUN);
+  if (entries.length > targets.length) {
+    console.warn(`[NOTIFICATION] 푸시 상한(${SCHEDULE_PUSH_BUDGET_PER_RUN}건) 초과 — ${entries.length - targets.length}건은 알림센터에만 저장했습니다.`);
+  }
+  let sent = 0;
+  for (let offset = 0; offset < targets.length; offset += 20) {
+    const results = await Promise.all(targets.slice(offset, offset + 20).map((entry) =>
+      sendPushNotification(entry.userId, entry.title, entry.body, 'SCHEDULE_CHANGE', entry.profile)
+    ));
+    sent += results.filter(Boolean).length;
+  }
+  return sent;
+}
+
 export async function runScheduleChangeDetection(): Promise<{ changedVessels: number; notificationsSent: number; deletedDepartedNotifications: number }> {
   automationRuntimeStatus.scheduleWatcher.lastRunAt = new Date().toISOString();
   let changedVessels = 0;
@@ -2124,6 +2223,8 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
 
     const cacheRef = firestore.collection('vessel_schedules_cache');
     let registeredUsersSnapshot: any = null;
+    // 변경 감지 결과를 모아 두었다가 캐시 저장 후 한꺼번에 알림을 보냅니다.
+    const pendingAlerts: ScheduleAlert[] = [];
 
     // 취소 선박은 터미널 일정에서 사라지는 경우도 있어, 정상 수집된 연속 두 회차의 부재만 신호로 봅니다.
     // stale/실패 응답은 절대 취소로 추정하지 않습니다.
@@ -2222,7 +2323,7 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
 
         // 일정 변경 알림은 특정 근무자 선별 없이 등록된 모든 사용자에게 전달합니다.
         // 변경된 값 조합 + 한국 날짜를 기준으로 동일 이벤트의 중복 푸시만 억제합니다.
-        if (!registeredUsersSnapshot) registeredUsersSnapshot = await firestore.collection('user_profiles').get();
+        // 실제 저장·발송은 스케줄 캐시를 먼저 저장한 뒤 아래에서 한꺼번에 처리합니다.
         const localDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
         const eventSignature = JSON.stringify(scheduleChanges
           .map((change) => ({
@@ -2239,59 +2340,77 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
           ? { vslId, departureAt, departureAtMs }
           : { vslId };
 
-        const recipients = registeredUsersSnapshot.docs;
-        for (let offset = 0; offset < recipients.length; offset += 20) {
-          const batchResults = await Promise.all(recipients.slice(offset, offset + 20).map(async (user: any) => {
-            const userId = String(user.id || '').trim();
-            if (!userId) return false;
-            try {
-              const dedupeId = crypto.createHash('sha256')
-                .update(`${userId}|${vslId}|${localDate}|${eventSignature}`)
-                .digest('hex').slice(0, 40);
-              const notiRef = firestore.collection('notifications').doc(`sched_${dedupeId}`);
-              const title = `${v.VSL_NM} 운항 정보 변경 안내 🚢`;
-              const message = `[${v.TERMINAL}] ${v.VSL_NM}호: ${changeLabel}`;
-              const wasCreated = await firestore.runTransaction(async (transaction) => {
-                const existing = await transaction.get(notiRef);
-                if (existing.exists) return false;
-                transaction.create(notiRef, {
-                  userId,
-                  title,
-                  body: message,
-                  type: 'SCHEDULE_CHANGE',
-                  terminal: v.TERMINAL,
-                  vesselName: v.VSL_NM,
-                  changes: scheduleChanges,
-                  ...departureFields,
-                  read: false,
-                  createdAt: FieldValue.serverTimestamp(),
-                  createdAtMs: Date.now()
-                });
-                return true;
-              });
-              if (!wasCreated) return false;
-              await sendPushNotification(userId, title, message, 'SCHEDULE_CHANGE', user.data() || {});
-              return true;
-            } catch (deliveryErr: any) {
-              console.error(`[NOTIFICATION] ${userId} 일정 알림 생성 실패:`, deliveryErr?.message || deliveryErr);
-              return false;
-            }
-          }));
-          notificationsSent += batchResults.filter(Boolean).length;
-        }
-
-        // 출항 시각이 다시 바뀌면 이미 보낸 알림의 출항 시각도 최신 값으로 맞춥니다.
-        if (departureAt && departureAtMs !== null) {
-          try {
-            await syncVesselDepartureOnNotifications(firestore, vslId, departureAt, departureAtMs);
-          } catch (syncErr: any) {
-            console.warn(`[NOTIFICATION] ${v.VSL_NM} 출항 시각 동기화 실패:`, syncErr?.message || syncErr);
-          }
-        }
+        pendingAlerts.push({
+          vslId,
+          terminal: v.TERMINAL,
+          vesselName: v.VSL_NM,
+          title: `${v.VSL_NM} 운항 정보 변경 안내 🚢`,
+          message: `[${v.TERMINAL}] ${v.VSL_NM}호: ${changeLabel}`,
+          changes: scheduleChanges,
+          departureFields,
+          departureAt,
+          departureAtMs,
+          localDate,
+          eventSignature
+        });
       }
     }
 
+    // ① 스케줄 캐시를 먼저 저장합니다. 알림 발송이 서브요청 한도에 걸려 중단돼도
+    //    다음 회차가 같은 변동을 '새 변동'으로 다시 감지하지 않습니다(반복 실패의 원인).
     await flushCacheWrites();
+
+    // ② 등록 사용자 전체에게 갈 일정 변경 알림을 문서 ID 단위로 모아 한 번에 저장한 뒤,
+    //    새로 만들어진 알림에만 푸시를 보냅니다.
+    if (pendingAlerts.length) {
+      if (!registeredUsersSnapshot) registeredUsersSnapshot = await firestore.collection('user_profiles').get();
+      const recipients = (registeredUsersSnapshot.docs as any[])
+        .map((user: any) => ({ userId: String(user.id || '').trim(), profile: user.data() || {} }))
+        .filter((recipient) => recipient.userId);
+
+      const notificationEntries: ScheduleNotificationEntry[] = [];
+      for (const alert of pendingAlerts) {
+        for (const recipient of recipients) {
+          const dedupeId = crypto.createHash('sha256')
+            .update(`${recipient.userId}|${alert.vslId}|${alert.localDate}|${alert.eventSignature}`)
+            .digest('hex').slice(0, 40);
+          notificationEntries.push({
+            ref: firestore.collection('notifications').doc(`sched_${dedupeId}`),
+            userId: recipient.userId,
+            profile: recipient.profile,
+            title: alert.title,
+            body: alert.message,
+            data: {
+              userId: recipient.userId,
+              title: alert.title,
+              body: alert.message,
+              type: 'SCHEDULE_CHANGE',
+              terminal: alert.terminal,
+              vesselName: alert.vesselName,
+              changes: alert.changes,
+              ...alert.departureFields,
+              read: false,
+              createdAt: FieldValue.serverTimestamp(),
+              createdAtMs: Date.now()
+            }
+          });
+        }
+      }
+
+      const createdEntries = await createScheduleNotificationDocs(firestore, notificationEntries);
+      notificationsSent += await deliverScheduleNotifications(createdEntries);
+    }
+
+    // ③ 출항 시각이 다시 바뀐 선박은 이미 보낸 알림의 출항 시각도 최신 값으로 맞춥니다.
+    for (const alert of pendingAlerts) {
+      const { vslId, departureAt, departureAtMs, vesselName } = alert;
+      if (!departureAt || departureAtMs === null) continue;
+      try {
+        await syncVesselDepartureOnNotifications(firestore, vslId, departureAt, departureAtMs);
+      } catch (syncErr: any) {
+        console.warn(`[NOTIFICATION] ${vesselName} 출항 시각 동기화 실패:`, syncErr?.message || syncErr);
+      }
+    }
     // 출항시간이 지난 선박 일정 변경 알림을 알림 센터(DB)에서 실제로 삭제합니다.
     try {
       deletedDepartedNotifications = await deletePassedDepartureNotifications(firestore);

@@ -1212,3 +1212,76 @@ test('출항시간이 지난 선박 일정 변경 알림은 서버 삭제 전이
   sandbox.stopNotifications();
   assert.equal(tick, null, '로그아웃하면 주기 타이머를 해제해야 합니다');
 });
+
+test('일정 변경 알림은 사용자별 트랜잭션 대신 일괄 저장으로 보내 서브요청 한도 안에서 끝난다', async () => {
+  const watcherSource = serverCode.match(/export async function runScheduleChangeDetection[\s\S]*?^\/\/ --- 2순위/m)?.[0] || '';
+  assert.doesNotMatch(
+    watcherSource,
+    /runTransaction/,
+    '알림 생성은 사용자별 트랜잭션(읽기+쓰기 = 서브요청 3회)을 쓰지 않아야 합니다'
+  );
+  assert.match(watcherSource, /createScheduleNotificationDocs\(firestore, notificationEntries\)/);
+  assert.match(
+    watcherSource,
+    /await flushCacheWrites\(\);[\s\S]*createScheduleNotificationDocs\(firestore, notificationEntries\)/,
+    '알림 발송 전에 스케줄 캐시를 먼저 저장해야 다음 회차가 같은 변동을 반복 감지하지 않습니다'
+  );
+  assert.match(watcherSource, /deliverScheduleNotifications\(createdEntries\)/, '이번 회차에 새로 만든 알림에만 푸시합니다');
+
+  const extractAsync = (name) => {
+    const match = serverCode.match(new RegExp(`export async function ${name}[\\s\\S]*?^}`, 'm'));
+    assert.ok(match, `${name} 함수가 존재해야 합니다`);
+    return match[0];
+  };
+  const budgetDecl = /const SCHEDULE_PUSH_BUDGET_PER_RUN = [^;]+;/.exec(serverCode)?.[0] || '';
+  assert.ok(budgetDecl, '푸시 상한 상수가 있어야 합니다');
+
+  const transformed = await esbuild.transform(
+    [
+      budgetDecl,
+      'async function sendPushNotification(userId) { sentPushes.push(userId); return true; }',
+      extractAsync('createScheduleNotificationDocs'),
+      extractAsync('deliverScheduleNotifications')
+    ].join('\n'),
+    { loader: 'ts', format: 'cjs' }
+  );
+  const sandbox = {
+    exports: {}, module: { exports: {} }, console, Math, Number, Set,
+    // 상한을 2건으로 낮춰 초과분이 알림센터에만 저장되는지 확인합니다.
+    process: { env: { SCHEDULE_PUSH_BUDGET_PER_RUN: '2' } },
+    sentPushes: []
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(transformed.code, sandbox);
+  const f = sandbox.module.exports;
+
+  const created = [];
+  const alreadySaved = new Set(['sched_dup']);
+  const firestore = {
+    existingDocIds: async (docs) => new Set(docs.map((doc) => doc.id).filter((id) => alreadySaved.has(id))),
+    batch: () => {
+      const ops = [];
+      return {
+        create: (ref, data) => { ops.push({ ref, data }); },
+        commit: async () => { created.push(...ops); }
+      };
+    }
+  };
+  const makeEntry = (id, userId) => ({
+    ref: { id, path: `notifications/${id}`, create: async () => {} },
+    userId,
+    profile: {},
+    title: '제목',
+    body: '내용',
+    data: { userId, type: 'SCHEDULE_CHANGE' }
+  });
+  const entries = [makeEntry('sched_dup', 'u0'), makeEntry('sched_new1', 'u1'), makeEntry('sched_new2', 'u2'), makeEntry('sched_new3', 'u3')];
+
+  const fresh = await f.createScheduleNotificationDocs(firestore, entries);
+  assert.deepEqual(fresh.map((entry) => entry.ref.id), ['sched_new1', 'sched_new2', 'sched_new3'], '이미 보낸 알림은 다시 만들지 않습니다');
+  assert.deepEqual(created.map((item) => item.ref.id), ['sched_new1', 'sched_new2', 'sched_new3'], '새 알림만 일괄 저장합니다');
+
+  const pushed = await f.deliverScheduleNotifications(fresh);
+  assert.equal(pushed, 2, '푸시 상한을 넘는 알림은 알림센터에만 저장합니다');
+  assert.deepEqual(sandbox.sentPushes, ['u1', 'u2'], '상한까지만 푸시를 보냅니다');
+});
