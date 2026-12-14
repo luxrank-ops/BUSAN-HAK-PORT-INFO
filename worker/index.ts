@@ -19,9 +19,15 @@
  */
 import http from 'node:http';
 import { handleAsNodeRequest } from 'cloudflare:node';
-import { app } from '../server.js';
+import { app, setRawHttpTextFetcher } from '../server.js';
+import { rawHttpText } from './cf/http-socket.js';
 
 const PORT = 8080;
+
+// DGT(동원글로벌터미널) 스케줄은 nginx 가 Content-Length 없이 close 로 끝내는 응답이라
+// Workers fetch 가 'Network connection lost.' 로 끊깁니다. raw TLS 소켓 요청기를 등록해
+// DGT 두 요청(GET 페이지·POST 스케줄)만 소켓 경로로 보냅니다(다른 터미널·API 영향 없음).
+setRawHttpTextFetcher(rawHttpText);
 
 const server = http.createServer(app as unknown as http.RequestListener);
 server.listen(PORT);
