@@ -1285,3 +1285,32 @@ test('일정 변경 알림은 사용자별 트랜잭션 대신 일괄 저장으�
   assert.equal(pushed, 2, '푸시 상한을 넘는 알림은 알림센터에만 저장합니다');
   assert.deepEqual(sandbox.sentPushes, ['u1', 'u2'], '상한까지만 푸시를 보냅니다');
 });
+
+test('스케줄 캐시 문서 ID 는 Firestore 경로에 쓸 수 없는 문자를 정리한다', async () => {
+  const extract = (name) => {
+    const match = serverCode.match(new RegExp(`export function ${name}[\\s\\S]*?^}`, 'm'));
+    assert.ok(match, `${name} 함수가 존재해야 합니다`);
+    return match[0];
+  };
+  const transformed = await esbuild.transform(
+    [extract('buildScheduleCacheDocId'), extract('scheduleCacheDocIdOf')].join('\n'),
+    { loader: 'ts', format: 'cjs' }
+  );
+  const sandbox = { exports: {}, module: { exports: {} }, String };
+  vm.createContext(sandbox);
+  vm.runInContext(transformed.code, sandbox);
+  const f = sandbox.module.exports;
+
+  // PNC 는 VOY_NO 가 '645W/649E' 처럼 '/' 를 포함해 옵니다 — 문서 경로가 깨져 batch 전체가 400 이 됩니다.
+  assert.equal(
+    f.scheduleCacheDocIdOf({ TERMINAL: 'PNC', VOY_NO: '645W/649E', VSL_NM: 'MAERSK ESSEN' }),
+    'PNC_645W-649E_MAERSK_ESSEN'
+  );
+  assert.ok(!f.scheduleCacheDocIdOf({ TERMINAL: 'PNC', VOY_NO: '645W/649E', VSL_NM: 'MAERSK ESSEN' }).includes('/'));
+  assert.equal(
+    f.scheduleCacheDocIdOf({ TERMINAL: 'HJNC', VOY_NO: '123N', VSL_NM: '테스트 선' }),
+    'HJNC_123N_테스트_선',
+    '기존 선박의 문서 ID 는 그대로 유지해야 합니다'
+  );
+  assert.equal(f.scheduleCacheDocIdOf({ TERMINAL: 'DGT', VOY_NO: '', VSL_NM: 'NO VOY' }), 'DGT_NOVOY_NO_VOY');
+});

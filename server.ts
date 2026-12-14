@@ -2082,6 +2082,22 @@ export async function deliverActiveEmergencyNoticeNotifications(expectedRevision
   return created;
 }
 
+/**
+ * 선박 스케줄 캐시 문서 ID — Firestore 문서 ID 에는 '/' 를 쓸 수 없습니다.
+ * PNC(부산신항)는 VOY_NO 가 '645W/649E' 처럼 '/' 를 포함해 오는 경우가 있어,
+ * 그대로 쓰면 문서 경로가 깨져 batch commit 전체가 400 으로 실패합니다(2026-12-14 확인).
+ */
+export function buildScheduleCacheDocId(terminal: string, voyageNo: string, vesselName: string): string {
+  const safePart = (value: string) => String(value || '').replace(/[\/]+/g, '-').replace(/[\u0000-\u001f]/g, '').trim();
+  const name = String(vesselName || '').replace(/[\s/]+/g, '_');
+  return `${safePart(terminal)}_${safePart(voyageNo) || 'NOVOY'}_${name}`;
+}
+
+/** 선박 1척의 터미널 데이터로 캐시 문서 ID 를 만듭니다(경로에 쓸 수 없는 문자 정리). */
+export function scheduleCacheDocIdOf(vessel: { TERMINAL?: string; VOY_NO?: string; VSL_NM?: string }): string {
+  return buildScheduleCacheDocId(String(vessel.TERMINAL || ''), String(vessel.VOY_NO || ''), String(vessel.VSL_NM || '').replace(/[\s/]+/g, '_'));
+}
+
 interface ScheduleAlert {
   vslId: string;
   terminal: string;
@@ -2228,17 +2244,32 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
 
     // 취소 선박은 터미널 일정에서 사라지는 경우도 있어, 정상 수집된 연속 두 회차의 부재만 신호로 봅니다.
     // stale/실패 응답은 절대 취소로 추정하지 않습니다.
-    const seenVesselIds = new Set(allVessels.map((v) => `${v.TERMINAL}_${v.VOY_NO || 'NOVOY'}_${String(v.VSL_NM || '').replace(/[\s/]+/g, '_')}`));
+    const seenVesselIds = new Set(allVessels.map((v) => scheduleCacheDocIdOf(v)));
     const nowMs = Date.now();
     // 터미널별로 이미 읽은 캐시 문서를 메모리 맵에 재사용해 선박당 개별 doc.get() 왕복을 없앱니다.
     const cachedById = new Map<string, Record<string, any>>();
     const pendingCacheWrites: Array<{ ref: any; data: Record<string, any> }> = [];
     const flushCacheWrites = async () => {
+      let failedChunks = 0;
       for (let i = 0; i < pendingCacheWrites.length; i += 400) {
         const slice = pendingCacheWrites.slice(i, i + 400);
-        const batch = firestore.batch();
-        for (const item of slice) batch.set(item.ref, item.data, { merge: true });
-        await batch.commit();
+        try {
+          const batch = firestore.batch();
+          for (const item of slice) batch.set(item.ref, item.data, { merge: true });
+          await batch.commit();
+        } catch (cacheErr: any) {
+          // 캐시 저장이 실패해도 알림 파이프라인과 실행 기록은 계속 진행합니다.
+          failedChunks += 1;
+          console.error('[CRON] 스케줄 캐시 저장 실패(계속 진행):', {
+            name: cacheErr?.name || null,
+            message: String(cacheErr?.message || cacheErr).slice(0, 500),
+            stack: String(cacheErr?.stack || '').slice(0, 500),
+            firstDocIds: slice.slice(0, 3).map((item) => String(item.ref?.id || ''))
+          });
+        }
+      }
+      if (failedChunks > 0) {
+        console.warn(`[CRON] 스케줄 캐시 ${pendingCacheWrites.length}건 중 ${failedChunks}개 묶음 저장 실패`);
       }
       pendingCacheWrites.length = 0;
     };
@@ -2272,8 +2303,7 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
 
     for (const v of allVessels) {
       if (!v.VSL_NM) continue;
-      const safeName = v.VSL_NM.replace(/[\s/]+/g, '_');
-      const vslId = `${v.TERMINAL}_${v.VOY_NO || 'NOVOY'}_${safeName}`;
+      const vslId = scheduleCacheDocIdOf({ TERMINAL: v.TERMINAL, VOY_NO: v.VOY_NO, VSL_NM: v.VSL_NM });
       let exists = cachedById.has(vslId);
       let previous: Record<string, any> = exists ? (cachedById.get(vslId) || {}) : {};
       if (!exists && !freshTerminals.has(String(v.TERMINAL || '').toUpperCase())) {
@@ -2430,7 +2460,11 @@ export async function runScheduleChangeDetection(): Promise<{ changedVessels: nu
     console.log(`[CRON] 선박 스케줄 변경 감지 완료 (변동 선박 ${changedVessels}척, 알림 ${notificationsSent}건, 출항 경과 알림 ${deletedDepartedNotifications}건 삭제)`);
   } catch (error: any) {
     automationRuntimeStatus.scheduleWatcher.lastError = error?.message || String(error);
-    console.error('[CRON] 스케줄 감지 에러 발생:', error);
+    console.error('[CRON] 스케줄 감지 에러 발생:', {
+      name: error?.name || null,
+      message: String(error?.message || error).slice(0, 600),
+      stack: String(error?.stack || '').slice(0, 800)
+    });
   }
 
   return { changedVessels, notificationsSent, deletedDepartedNotifications };
