@@ -720,6 +720,35 @@ export class Firestore {
     return write;
   }
 
+  /**
+   * 문서 이름 목록 중 이미 존재하는 문서의 ID 만 Set 으로 돌려줍니다.
+   * documents:batchGet 은 한 번의 요청으로 최대 300건씩 조회하므로,
+   * 300명분 알림 중복 확인을 요청 1회로 처리해 서브요청을 크게 줄입니다.
+   */
+  async existingDocIds(docs: Array<{ path: string; id: string }>): Promise<Set<string>> {
+    const found = new Set<string>();
+    const CHUNK = 300;
+    for (let i = 0; i < docs.length; i += CHUNK) {
+      const chunk = docs.slice(i, i + CHUNK);
+      const res = await firestoreFetch(`${documentRoot()}:batchGet`, {
+        method: 'POST',
+        body: JSON.stringify({ documents: chunk.map((doc) => fullDocumentName(doc.path)) })
+      });
+      if (res.status !== 200) {
+        throw new Error(`firestore_batch_get_failed:${res.status}:${String(res.text || '').slice(0, 300)}`);
+      }
+      const list = Array.isArray(res.json) ? res.json : [];
+      for (let j = 0; j < list.length; j += 1) {
+        const name = String(list[j]?.found?.name || '');
+        const id = name ? name.split('/').pop() : '';
+        if (id) found.add(id);
+        // 응답에 missing 이 오거나 같은 순서의 found 가 없으면 요청 순서의 ID 로 보정합니다.
+        else if (list[j]?.missing) found.delete(chunk[j]?.id || '');
+      }
+    }
+    return found;
+  }
+
   async commitWrites(writes: Json[], transactionId?: string): Promise<void> {
     if (!writes.length && !transactionId) return;
     if (transactionId) {
