@@ -1150,6 +1150,44 @@ function httpRequestText(
   });
 }
 
+// ============================================================================
+// 🐛 DGT(동원글로벌터미널) 전용 요청 경로 (2026-12-14)
+//
+//  증상: 실서버(Cloudflare Workers) `/api/terminal-schedule?terminal=DGT` 가 total 0.
+//  원인: DGT 스케줄 API 는 nginx 가 `Content-Length`·`Transfer-Encoding` 없이
+//        `Connection: close` 로만 본문을 끝내는 응답을 돌려줍니다. 같은 호스트의
+//        HTML GET 은 Workers fetch 로도 정상이지만, 이 JSON POST 응답에서는
+//        workerd fetch 가 'Network connection lost.' 로 끊깁니다(Node https·curl 정상).
+//  대응: Workers 진입점(worker/index.ts)이 raw TLS 소켓 구현을 등록하면 DGT 두 요청은
+//        그 경로로 보냅니다. Node(Vercel)에서는 등록이 없으므로 기존 httpRequestText 유지.
+// ============================================================================
+type RawHttpTextResult = { statusCode: number; headers: Record<string, any>; body: string };
+type RawHttpTextFetcher = (
+  urlStr: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }
+) => Promise<RawHttpTextResult>;
+
+let workerRawHttpTextFetcher: RawHttpTextFetcher | null = null;
+
+/** Cloudflare Workers 진입점이 raw 소켓 요청기를 주입합니다(서버 전역 1회). */
+export function setRawHttpTextFetcher(fn: RawHttpTextFetcher | null): void {
+  workerRawHttpTextFetcher = fn;
+}
+
+async function dgtHttpRequestText(
+  urlStr: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number } = {}
+): Promise<RawHttpTextResult> {
+  const fetcher = workerRawHttpTextFetcher;
+  if (!fetcher) return httpRequestText(urlStr, options);
+  try {
+    return await fetcher(urlStr, options);
+  } catch (err: any) {
+    console.warn(`[DGT] raw 소켓 요청 실패, fetch 로 재시도: ${err?.message || err}`);
+    return httpRequestText(urlStr, options);
+  }
+}
+
 async function loadTerminalFallbackFromFirestore(tid: string): Promise<VesselScheduleItem[]> {
   try {
     if (getApps().length === 0) return [];
@@ -1654,7 +1692,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
   }
 
   if (tid === 'dgt') {
-    const pageRes = await httpRequestText('https://www.dgtbusan.com/DGT/esvc/vessel/berthScheduleT');
+    const pageRes = await dgtHttpRequestText('https://www.dgtbusan.com/DGT/esvc/vessel/berthScheduleT');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1670,7 +1708,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
       route: ''
     });
 
-    const dataRes = await httpRequestText('https://www.dgtbusan.com/DGT/esvc/vessel/vesselSchedule', {
+    const dataRes = await dgtHttpRequestText('https://www.dgtbusan.com/DGT/esvc/vessel/vesselSchedule', {
       method: 'POST',
       headers: {
         Cookie: cookieHeader,
