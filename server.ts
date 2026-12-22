@@ -3893,6 +3893,15 @@ export const AUTOMATION_STALE_LIMIT_MS: Record<string, number> = {
   weeklySelfCheck: 8 * 24 * 60 * 60 * 1000
 };
 export const VISITOR_STATS_STALE_LIMIT_MS = 24 * 60 * 60 * 1000;
+/**
+ * 선택(warn) 자동화 — 지연·실패해도 /api/health 상태를 degraded 로 낮추지 않고 warn 목록에만 표시합니다.
+ *   weeklyBackup: 영구 백업 버킷(FIRESTORE_BACKUP_BUCKET)이 설정되지 않아 생기는
+ *   persistent_backup_bucket_not_configured 오류만 선택 항목으로 낮춥니다.
+ *   그 밖의 원인으로 백업이 실패하면 기존처럼 degraded(차단)로 남습니다.
+ */
+export const AUTOMATION_OPTIONAL_WARN: Record<string, (entry: Record<string, any>) => boolean> = {
+  weeklyBackup: (entry) => entry?.lastError === 'persistent_backup_bucket_not_configured'
+};
 
 export function automationTaskFromPath(pathname: string): string | null {
   const m = /^\/api\/cron[-/]([a-z-]+)\/?$/.exec(String(pathname || ''));
@@ -3936,6 +3945,10 @@ app.use((req, res, next) => {
 export function evaluateAutomationHealth(stored: Record<string, any>, visitorUpdatedAtMs: number | null, nowMs: number = Date.now()) {
   const stale: string[] = [];
   const failing: string[] = [];
+  // 선택(warn) 항목: 지연·실패해도 status 를 degraded 로 만들지 않습니다.
+  const warn: string[] = [];
+  // 차단(stale) 항목: 이 목록이 비어 있어야 자동화 관점에서 healthy 입니다.
+  const blockingStale: string[] = [];
   // 배포 직후처럼 아직 한 번도 기록되지 않은 작업은 unknown 으로만 표시합니다(첫 실행 후 판단).
   const unknown: string[] = [];
   const tasks: Record<string, any> = {};
@@ -3944,15 +3957,19 @@ export function evaluateAutomationHealth(stored: Record<string, any>, visitorUpd
     const successMs = e.lastSuccessAt ? Date.parse(e.lastSuccessAt) : NaN;
     const neverRecorded = !e.lastRunAt && !e.lastSuccessAt;
     const isStale = !neverRecorded && (!Number.isFinite(successMs) || nowMs - successMs > limit);
+    const optional = Boolean(AUTOMATION_OPTIONAL_WARN[task]?.(e));
     if (neverRecorded) unknown.push(task);
     if (isStale) stale.push(task);
     if (e.lastError) failing.push(task);
+    if (optional && (isStale || e.lastError)) warn.push(task);
+    if (isStale && !optional) blockingStale.push(task);
     tasks[task] = {
       lastRunAt: e.lastRunAt || null,
       lastSuccessAt: e.lastSuccessAt || null,
       lastError: e.lastError || null,
       staleLimitMinutes: Math.round(limit / 60000),
-      stale: isStale
+      stale: isStale,
+      optional
     };
   }
   const visitorStale = visitorUpdatedAtMs === null || nowMs - visitorUpdatedAtMs > VISITOR_STATS_STALE_LIMIT_MS;
@@ -3960,6 +3977,8 @@ export function evaluateAutomationHealth(stored: Record<string, any>, visitorUpd
     tasks,
     stale,
     failing,
+    warn,
+    blockingStale,
     unknown,
     visitorStats: {
       lastUpdatedAt: visitorUpdatedAtMs === null ? null : new Date(visitorUpdatedAtMs).toISOString(),
@@ -4724,7 +4743,8 @@ app.get('/api/health', async (_req, res) => {
   const persisted = await loadPersistedHealth();
   const automationHealth = persisted ? evaluateAutomationHealth(persisted.stored, persisted.visitorUpdatedAtMs) : null;
   const terminalsDegraded = terminals.length > 0 && isolatedCount === terminals.length;
-  const automationDegraded = !automationHealth || automationHealth.stale.length > 0;
+  // 선택(warn) 항목(weeklyBackup 미설정 등)은 blockingStale 에서 빠지므로 degraded 로 만들지 않습니다.
+  const automationDegraded = !automationHealth || automationHealth.blockingStale.length > 0;
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
