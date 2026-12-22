@@ -7,6 +7,8 @@ import { tsImport } from 'tsx/esm/api';
 
 process.env.VERCEL = '1';
 process.env.CRON_SECRET = process.env.CRON_SECRET || 'test-cron-secret';
+// /api/health 의 60초 영속 상태 캐시를 끕니다(테스트 사이 store 교체가 반영되도록).
+process.env.NODE_ENV = 'test';
 const mod = await tsImport('../server.ts', import.meta.url);
 const { app, setFirebaseBackendOverrideForTests, evaluateAutomationHealth, automationTaskFromPath, sanitizeAppEvents, kstHourSlotFromMs } = mod;
 
@@ -72,6 +74,71 @@ test('헬스 판단: 기록 없음은 unknown, 오래된 성공은 stale', () =>
   assert.ok(r.failing.includes('dailyInspection'));
   assert.ok(r.unknown.includes('weeklyBackup'));
   assert.equal(r.visitorStats.stale, false);
+});
+
+test('헬스 판단: weeklyBackup 버킷 미설정 오류만 선택(warn) 항목으로 낮춘다', () => {
+  const now = Date.parse('2026-12-22T00:00:00Z');
+  const ok = (iso) => ({ lastRunAt: iso, lastSuccessAt: iso, lastError: null });
+  const r = evaluateAutomationHealth({
+    scheduleWatcher: ok('2026-12-21T23:55:00Z'),
+    autoCleanup: ok('2026-12-21T03:00:00Z'),
+    dailyInspection: ok('2026-12-21T19:00:00Z'),
+    weeklySelfCheck: ok('2026-12-20T20:00:00Z'),
+    weeklyBackup: { lastRunAt: '2026-12-20T00:00:00Z', lastSuccessAt: null, lastError: 'persistent_backup_bucket_not_configured' }
+  }, now - 60_000, now);
+  assert.ok(r.stale.includes('weeklyBackup'), 'stale 목록에는 남아 있어야 합니다(가시성)');
+  assert.ok(r.failing.includes('weeklyBackup'));
+  assert.deepEqual(r.warn, ['weeklyBackup']);
+  assert.deepEqual(r.blockingStale, [], '선택 항목은 차단 목록에서 빠져야 합니다');
+  assert.equal(r.tasks.weeklyBackup.optional, true);
+});
+
+test('헬스 판단: 버킷 미설정 외 원인의 weeklyBackup 실패는 계속 차단(degraded)으로 남는다', () => {
+  const now = Date.parse('2026-12-22T00:00:00Z');
+  const ok = (iso) => ({ lastRunAt: iso, lastSuccessAt: iso, lastError: null });
+  const r = evaluateAutomationHealth({
+    scheduleWatcher: ok('2026-12-21T23:55:00Z'),
+    autoCleanup: ok('2026-12-21T03:00:00Z'),
+    dailyInspection: ok('2026-12-21T19:00:00Z'),
+    weeklySelfCheck: ok('2026-12-20T20:00:00Z'),
+    weeklyBackup: { lastRunAt: '2026-12-20T00:00:00Z', lastSuccessAt: null, lastError: 'permission_denied' }
+  }, now - 60_000, now);
+  assert.deepEqual(r.warn, []);
+  assert.ok(r.blockingStale.includes('weeklyBackup'));
+  assert.equal(r.tasks.weeklyBackup.optional, false);
+});
+
+test('/api/health: weeklyBackup 버킷 미설정만 있으면 status=healthy·warn=[weeklyBackup]', async () => {
+  const nowIso = new Date().toISOString();
+  const oldIso = new Date(Date.now() - 9 * 24 * 60 * 60 * 1000).toISOString();
+  const entry = { lastRunAt: nowIso, lastSuccessAt: nowIso, lastError: null };
+  store['system_status/automation'] = {
+    scheduleWatcher: entry, autoCleanup: entry, dailyInspection: entry, weeklySelfCheck: entry,
+    weeklyBackup: { lastRunAt: oldIso, lastSuccessAt: null, lastError: 'persistent_backup_bucket_not_configured' }
+  };
+  store['visitor_stats/total'] = { ...(store['visitor_stats/total'] || {}), updatedAt: nowIso };
+  const res = await fetch(`${baseUrl}/api/health`);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.status, 'healthy');
+  assert.deepEqual(body.persistedAutomation.warn, ['weeklyBackup']);
+  assert.deepEqual(body.persistedAutomation.blockingStale, []);
+  assert.ok(body.persistedAutomation.stale.includes('weeklyBackup'));
+});
+
+test('/api/health: 다른 자동화가 지연되면 여전히 degraded 로 실패 판정된다', async () => {
+  const nowIso = new Date().toISOString();
+  const oldIso = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+  const entry = { lastRunAt: nowIso, lastSuccessAt: nowIso, lastError: null };
+  store['system_status/automation'] = {
+    scheduleWatcher: { lastRunAt: oldIso, lastSuccessAt: oldIso, lastError: null },
+    autoCleanup: entry, dailyInspection: entry, weeklySelfCheck: entry,
+    weeklyBackup: { lastRunAt: oldIso, lastSuccessAt: null, lastError: 'persistent_backup_bucket_not_configured' }
+  };
+  const res = await fetch(`${baseUrl}/api/health`);
+  const body = await res.json();
+  assert.equal(body.status, 'degraded');
+  assert.deepEqual(body.persistedAutomation.blockingStale, ['scheduleWatcher']);
 });
 
 test('/api/health 는 Firestore system_status 기록으로 상태를 판단한다', async () => {
