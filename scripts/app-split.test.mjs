@@ -91,7 +91,8 @@ test('index.html 이 마크업만 담고(230KB 선) 전역 로직은 app.js 가 
     // (2026-11-16: 학포트 소개 설명서 전면 재작성(핵심 요약·기능별 사용법·FAQ)·앱 이름 변경 반영으로 210KB → 230KB 로 조정)
     // (2026-11-29: 3항업 한진 영역에 '한진 작업 오더' 블럭 + 잠금/알림 모달 마크업 추가로 230KB → 236KB 로 조정)
     // (2026-12-01: 선박 게시글 태그 11종의 등록·필터 버튼 추가로 236KB → 242KB 로 조정)
-    assert.ok(Buffer.byteLength(html, 'utf8') < 242_000,
+    // (2026-12-26: 아이폰 사파리 베이플랜 연결 안내 시트 마크업(#extFallback) 추가로 242KB → 244KB 로 조정)
+    assert.ok(Buffer.byteLength(html, 'utf8') < 244_000,
         `index.html 이 ${Buffer.byteLength(html, 'utf8')}B 로 너무 큽니다 — 인라인 코드가 다시 들어온 것 같습니다.`);
     assert.ok(appAll.length > Buffer.byteLength(html, 'utf8'), '전역 로직은 app.js 쪽에 더 많이 있어야 합니다');
 });
