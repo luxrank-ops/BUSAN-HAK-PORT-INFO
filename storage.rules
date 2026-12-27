@@ -1,31 +1,190 @@
 rules_version = '2';
 
-// 학포트 Firebase Storage 보안 규칙 (2026-11-28 최소 안전선)
+// ============================================================================
+// BUSAN HAK PORT INFO — Firebase Storage 보안 규칙 (경로별 최소 권한)
 //
-// 배경
-//   이전 운영 규칙은 읽기·쓰기·삭제를 조건 없이(if true) 허용해 버킷 전체가
-//   인증 없이 열려 있었습니다.
-//   사용자 승인("쓰기만 로그인 사용자 허용")에 따라 쓰기만 조였습니다.
+// 2026-12-27 P0 패치: 이전 규칙(`read: if true`, `write: if request.auth != null`)은
+//   앱이 익명 로그인(signInAnonymously)을 자동 수행하므로 실질적으로 버킷 전체가
+//   공개돼 있었습니다(누구나 남의 파일 덮어쓰기·삭제·대용량 업로드·목록 열거).
+//   → 기본 거부로 바꾸고, 실제 앱이 쓰는 경로만 인증 주체·형식·크기를 제한해 허용합니다.
 //
 // 원칙
-//   · 읽기(read): 현장 사진·공지 이미지를 누구나 볼 수 있어야 하므로 공개 유지
-//     (A/S 게시판·공지·자료실·식단 이미지가 로그인 없이 보여야 합니다).
-//   · 쓰기(write): 앱이 부팅 시 익명 로그인(signInAnonymously)을 수행하므로
-//     request.auth != null 이면 허용합니다. 인증 없이 올라오는 쓰기는 거부합니다.
+//   1. 아래에 명시한 경로 외에는 모두 거부합니다(맨 아래 기본 거부 블록).
+//   2. 목록 조회(list)는 어느 경로에서도 허용하지 않습니다. 앱은 list 를 쓰지 않습니다.
+//   3. 업로드는 새 파일 생성만 허용합니다. Storage 는 기존 경로에 덮어쓰는 업로드도
+//      create 로 평가하므로 `resource == null` 로 새 파일만 통과시킵니다.
+//   4. update(메타데이터 변경)는 어느 경로에서도 허용하지 않습니다.
+//   5. 읽기는 모든 파일이 아니라 경로별로 엽니다.
+//      · 공개 이미지·첨부(posts/ships/comments/archives/terminal-as/식단/셔틀/공지): get 만 공개
+//      · 근무일지 사진(logs/): 본인(workerId 클레임) 또는 관리자만 get
+//      · 루트 기본 셔틀 이미지 1개는 토큰 없는 공개 GET 이 규칙에 의존하므로 get 허용
+//   6. Admin SDK·서비스 계정(서버 server.ts · Cloudflare Worker worker/cf/storage.ts)은
+//      이 규칙을 우회합니다(백업 등 서버 저장은 영향 없음).
 //
-// 사용 경로 (앱 코드 기준)
-//   terminal-as/<요청ID>/  ·  posts/  ·  notices/  ·  ships/  ·  archives/
-//   terminal-bus/  ·  logs/<작업자ID>/  ·  comments/  ·  hjnc-meals/  ·  terminal-meals/<터미널ID>/
+// 인증 주체 (server.ts /api/auth-session)
+//   · 익명 로그인: 클라이언트 signInAnonymously()(Firebase 임의 UID) 또는 서버 mode:'anonymous'
+//     (uid worker_<hmac>) — 둘 다 claim 없음
+//   · 근로자 로그인: mode:'worker' / 'worker-refresh' → Custom Token claim { workerId: 닉네임 }
+//   · 관리자: uid 'admin_luxrank' (mode:'admin' Custom Token) 또는 이메일 관리자
+//   · 식단 업로드: mode:'meal-upload' → uid 'meal_uploader', claim { mealUpload: true }
 //
-// 운영 반영
-//   main 에 이 파일이 올라오면 GitHub Actions `Firestore 규칙·색인 자동 배포`
-//   워크플로가 `firebase deploy --only storage` 로 자동 배포합니다.
-//   (서비스 계정: firebase-adminsdk-fbsvc@busan-hak-port.iam.gserviceaccount.com)
+// 배포 (중요)
+//   현재 어떤 GitHub Actions 워크플로도 이 파일을 배포하지 않습니다(2026-12-27 확인 —
+//   deploy-rules-on-main.yml 은 firestore:rules,indexes 만 배포). main 에 병합만 해서는
+//   운영 버킷 규칙이 바뀌지 않으므로, 운영자가 직접 아래를 실행해야 합니다.
+//     npx firebase-tools deploy --only storage --project busan-hak-port
+//   (firebase.json 의 storage.rules → 이 파일)
+// ============================================================================
 service firebase.storage {
   match /b/{bucket}/o {
+
+    // ---------- 인증 헬퍼 ----------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // firestore.rules 의 isAdmin() 중 UID·이메일 조건과 동일합니다.
+    // (Storage 규칙은 Firestore `admins/{uid}` 문서 조회를 쓰지 않습니다 —
+    //  관리자로 등록할 계정이 늘어나면 firestore.rules 와 함께 이 목록을 갱신하세요.)
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.uid in ['admin_luxrank', 'luxrank_admin_uid'] ||
+        ('email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'luxrank@gmail.com')
+      );
+    }
+
+    // 서버가 발급한 근로자 Custom Token 의 workerId 클레임으로 본인 소유를 확인합니다.
+    function isWorkerSelf(workerId) {
+      return isSignedIn() &&
+        'workerId' in request.auth.token &&
+        request.auth.token.workerId is string &&
+        request.auth.token.workerId == workerId;
+    }
+
+    // 식단 업로드 전용 비밀번호로 발급된 Custom Token(mode:'meal-upload')만 통과합니다.
+    function isMealUploader() {
+      return isSignedIn() &&
+        'mealUpload' in request.auth.token &&
+        request.auth.token.mealUpload == true;
+    }
+
+    // ---------- 파일 검증 헬퍼 ----------
+    // 새 파일(resource == null)이며 maxMb MiB 이하. 클라이언트 경계값(<=)과 맞춰 <= 를 씁니다.
+    function isNewFileUpTo(maxMb) {
+      return resource == null && request.resource.size <= maxMb * 1024 * 1024;
+    }
+
+    // 브라우저에서 스크립트가 실행될 수 있는 능동 콘텐츠 형식(HTML·SVG·XML·JS 등).
+    // docx/xlsx/pptx 의 MIME(openxmlformats)은 "/xml", "+xml" 어느 쪽도 포함하지 않아 걸리지 않습니다.
+    function isActiveContent() {
+      return request.resource.contentType.lower().matches('.*(html|svg|/xml|[+]xml|/xsl|javascript|ecmascript|multipart/|message/rfc822).*');
+    }
+
+    // 이미지 파일 검사. 일부 기기는 HEIC 등 MIME 을 비워 보내 SDK 가
+    // application/octet-stream 으로 채우므로, 그 경우에만 확장자로 보완합니다.
+    function isImageFile(fileName) {
+      return !isActiveContent() && (
+        request.resource.contentType.lower().matches('image/.+') ||
+        (request.resource.contentType == 'application/octet-stream' &&
+          fileName.lower().matches('.*[.](jpg|jpeg|png|gif|webp|bmp|heic|heif|avif)'))
+      );
+    }
+
+    // 커스텀 메타데이터 ownerUid 는 선택이지만, 기록한다면 반드시 본인 UID 여야 합니다.
+    // (구버전 캐시 JS 호환을 위해 create 에서 필수로 요구하지 않습니다.)
+    function hasValidOwnerIfPresent() {
+      return request.resource.metadata == null ||
+        !('ownerUid' in request.resource.metadata) ||
+        request.resource.metadata.ownerUid == request.auth.uid;
+    }
+
+    // 삭제 요청 대상(resource)의 ownerUid 가 요청자 UID 와 같을 때만 참입니다.
+    function isFileOwner() {
+      return isSignedIn() &&
+        resource.metadata != null &&
+        'ownerUid' in resource.metadata &&
+        resource.metadata.ownerUid == request.auth.uid;
+    }
+
+    // ---------- 근무일지 사진: 본인과 관리자만 ----------
+    // logs/{작업자ID}/{시각}_{파일명} — server.ts workerId 클레임과 경로의 작업자ID 비교
+    match /logs/{workerId}/{fileName} {
+      allow get: if isAdmin() || isWorkerSelf(workerId);
+      allow create: if (isAdmin() || isWorkerSelf(workerId)) && isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    // ---------- 공지 사진: 관리자만 업로드 ----------
+    match /notices/{fileName} {
+      allow get: if true;
+      allow create: if isAdmin() && isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    // ---------- 셔틀버스 시간표: 관리자만 업로드 ----------
+    match /terminal-bus/{fileName} {
+      allow get: if true;
+      allow create: if isAdmin() && isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    // ---------- 선박 도감 사진 (로그인 사용자 누구나, 이미지만) ----------
+    match /ships/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    match /ships/comments/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(10) && isImageFile(fileName);
+    }
+
+    // ---------- 자유 게시판: 이미지 다중 첨부 또는 일반 첨부파일 1개(문서 형식, 능동 콘텐츠 제외) ----------
+    match /posts/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(10) && !isActiveContent();
+    }
+
+    match /posts/comments/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(10) && isImageFile(fileName);
+    }
+
+    // ---------- 자료실: 일반 문서 첨부 (클라이언트 크기 검사가 없어 50MB 로 여유) ----------
+    match /archives/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(50) && !isActiveContent();
+    }
+
+    // ---------- 터미널 시설·정비 A/S 사진: 본인 업로드, 본인(ownerUid 일치)과 관리자만 삭제 ----------
+    match /terminal-as/{requestId}/{fileName} {
+      allow get: if true;
+      allow create: if isSignedIn() && isNewFileUpTo(10) && isImageFile(fileName) && hasValidOwnerIfPresent();
+      allow delete: if isAdmin() || isFileOwner();
+    }
+
+    // ---------- 식단 사진: 식단 전용 토큰 또는 관리자 (압축 없이 올라가 20MB 허용) ----------
+    match /hjnc-meals/{fileName} {
+      allow get: if true;
+      allow create: if (isMealUploader() || isAdmin()) && isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    match /terminal-meals/{terminalId}/{fileName} {
+      allow get: if true;
+      allow create: if (isMealUploader() || isAdmin()) &&
+        terminalId in ['bnct', 'dgt', 'bct', 'pnc', 'hpnt', 'pnit', 'bptc', 'hbct'] &&
+        isNewFileUpTo(20) && isImageFile(fileName);
+    }
+
+    // ---------- 루트: 토큰 없는 기본 셔틀 시간표 이미지 1개만 공개 GET ----------
+    // app.js DEFAULT_PNC_BUS_IMAGE_URL 이 `?alt=media` (다운로드 토큰 없음) 로 참조합니다.
+    match /{fileName} {
+      allow get: if fileName == 'KakaoTalk_20260129_001114789.jpg';
+    }
+
+    // ---------- 그 외 모든 경로는 거부 (기본 거부) ----------
     match /{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
+      allow read, write: if false;
     }
   }
 }
