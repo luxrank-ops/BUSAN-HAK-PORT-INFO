@@ -585,7 +585,16 @@
         const path = `${STORAGE_DIR}/${docId}/${Date.now()}_${index}_${safeName}`;
         const ref = storageObj.ref(path);
         try { if (typeof storageObj.setMaxUploadRetryTime === 'function') storageObj.setMaxUploadRetryTime(AS_PHOTO_UPLOAD_TIMEOUT_MS); } catch (_) {}
+        // storage.rules(2026-12-27 P0 패치): 본인 사진 삭제는 파일 메타데이터 ownerUid == 요청자 UID 일 때만 허용합니다.
+        // 구버전 캐시 JS 호환을 위해 규칙은 ownerUid 없는 업로드도 허용하지만, 새 업로드는 본인 UID 를 남깁니다.
+        let ownerUid = '';
+        try {
+            const authObj = asAuth();
+            ownerUid = (authObj && authObj.currentUser && authObj.currentUser.uid) ? String(authObj.currentUser.uid) : '';
+        } catch (_) {}
+        if (!ownerUid) ownerUid = String(currentAuthUid || '');
         const metadata = { contentType: (target && target.type) || 'image/jpeg' };
+        if (ownerUid) metadata.customMetadata = { ownerUid };
         const task = ref.put(target, metadata);
         let snap;
         try {

@@ -263,24 +263,142 @@ test('규칙 파일의 중괄호·괄호 짝이 맞는다 (문법 오류 조기 
     }
 });
 
-// ── Firebase Storage 규칙 (2026-11-28 최소 안전선) ─────────────────────────────
-// Storage 규칙도 저장소에서 관리합니다(storage.rules → firebase.json → CI 자동 배포).
-// 2026-11-28 이전 운영 규칙은 버킷 전체가 인증 없이 쓰기 가능한 상태였고,
-// 사용자 승인에 따라 "쓰기만 로그인 사용자" 로 조였습니다.
+// ── Firebase Storage 규칙 (2026-12-27 P0 패치: 경로별 최소 권한) ───────────────
+// 2026-11-28 규칙(`read: if true`, `write: if request.auth != null`)은 앱이 익명 로그인을
+// 자동 수행하므로 실질적으로 버킷 전체가 공개(누구나 덮어쓰기·삭제·목록 열거)였습니다.
+// 2026-12-27 감사 P0 패치로 경로별 최소 권한 + 기본 거부로 교체했습니다.
+// 실제 허용/거부 검증은 `npm run test:rules` 의 Storage 에뮬레이터 테스트가 담당합니다.
 const storageRules = readFileSync(new URL('../storage.rules', import.meta.url), 'utf8');
+const terminalAsJs = readFileSync(new URL('../public/js/terminal-as.js', import.meta.url), 'utf8');
 
-test('Storage 규칙: 읽기는 공개, 쓰기는 로그인(익명 인증 포함) 사용자만 허용', () => {
+test('Storage 규칙: 기본 거부 구조이고 버킷 전체 허용·전체 write 가 남아 있지 않다', () => {
     assert.match(storageRules, /rules_version\s*=\s*'2'/, "rules_version = '2' 여야 합니다");
-    assert.match(storageRules, /allow read: if true;/, '현장 사진·공지 이미지는 로그인 없이도 보여야 합니다');
-    assert.match(storageRules, /allow write: if request\.auth != null;/, '쓰기는 인증된 사용자(익명 로그인 포함)만 허용해야 합니다');
-    assert.doesNotMatch(storageRules, /allow read, write: if true;/, '버킷 전체 개방 규칙이 되살아나면 안 됩니다');
-    assert.doesNotMatch(storageRules, /allow (write|read, write): if true;/, '쓰기 전체 개방이 되살아나면 안 됩니다');
+    assert.match(blockBody(storageRules, 'match /{allPaths=**}'), /allow read, write: if false;/, '기본 거부 블록이 필요합니다');
+    assert.doesNotMatch(storageRules, /allow\s+read\s*:\s*if true;/, '경로별 get 허용이 read(목록 포함) 전체 허용으로 되돌아가면 안 됩니다');
+    assert.doesNotMatch(storageRules, /allow\s+write\s*:/, '전체 write 허용이 되살아나면 안 됩니다');
+    assert.doesNotMatch(storageRules, /allow (read|write), (read|write): if true;/, '버킷 전체 개방 규칙이 되살아나면 안 됩니다');
+});
+
+test('Storage 규칙: list(목록 열거)와 update(메타데이터 변경)를 어느 경로에도 허용하지 않는다', () => {
+    assert.doesNotMatch(storageRules, /allow\s+[^:\n]*\blist\b[^:\n]*:/, '앱은 list 를 쓰지 않으므로 목록 조회를 막아야 합니다');
+    assert.doesNotMatch(storageRules, /allow\s+[^:\n]*\bupdate\b[^:\n]*:/, '메타데이터 변경(update)은 허용하지 않아야 합니다');
+});
+
+test('Storage 규칙 인증 헬퍼: 관리자 UID·검증 이메일, workerId 클레임, mealUpload 클레임만 신뢰한다', () => {
+    const admin = blockBody(storageRules, 'function isAdmin()');
+    assert.match(admin, /request\.auth\.uid in \['admin_luxrank', 'luxrank_admin_uid'\]/);
+    assert.match(admin, /'email_verified' in request\.auth\.token/);
+    assert.match(admin, /request\.auth\.token\.email_verified == true/);
+    assert.match(admin, /request\.auth\.token\.email == 'luxrank@gmail\.com'/);
+
+    const workerSelf = blockBody(storageRules, 'function isWorkerSelf(workerId)');
+    assert.match(workerSelf, /'workerId' in request\.auth\.token/);
+    assert.match(workerSelf, /request\.auth\.token\.workerId is string/);
+    assert.match(workerSelf, /request\.auth\.token\.workerId == workerId/);
+
+    const mealUploader = blockBody(storageRules, 'function isMealUploader()');
+    assert.match(mealUploader, /'mealUpload' in request\.auth\.token/);
+    assert.match(mealUploader, /request\.auth\.token\.mealUpload == true/);
+});
+
+test('Storage 규칙: 새 파일만 허용(resource == null)하고 크기 상한은 클라이언트 경계값과 <= 로 맞춘다', () => {
+    const sizeHelper = blockBody(storageRules, 'function isNewFileUpTo(maxMb)');
+    assert.match(sizeHelper, /resource == null && request\.resource\.size <= maxMb \* 1024 \* 1024/);
+    const active = blockBody(storageRules, 'function isActiveContent()');
+    assert.ok(active.includes('html') && active.includes('svg') && active.includes('javascript'), '능동 콘텐츠(HTML·SVG·JS) 차단이 필요합니다');
+    const imageFile = blockBody(storageRules, 'function isImageFile(fileName)');
+    assert.match(imageFile, /!isActiveContent\(\)/);
+    assert.match(imageFile, /image\/\.\+/);
+    assert.match(imageFile, /application\/octet-stream/);
+    const ownerIfPresent = blockBody(storageRules, 'function hasValidOwnerIfPresent()');
+    assert.match(ownerIfPresent, /request\.resource\.metadata\.ownerUid == request\.auth\.uid/);
+    const fileOwner = blockBody(storageRules, 'function isFileOwner()');
+    assert.match(fileOwner, /'ownerUid' in resource\.metadata/);
+    assert.match(fileOwner, /resource\.metadata\.ownerUid == request\.auth\.uid/);
+});
+
+test('Storage 규칙: 근무일지 사진(logs/)은 본인(workerId 클레임)·관리자만 읽고 쓰며 이미지 20MB 이하만 허용한다', () => {
+    const logs = blockBody(storageRules, 'match /logs/{workerId}/{fileName}');
+    assert.match(logs, /allow get: if isAdmin\(\) \|\| isWorkerSelf\(workerId\);/);
+    assert.match(logs, /allow create: if \(isAdmin\(\) \|\| isWorkerSelf\(workerId\)\) && isNewFileUpTo\(20\) && isImageFile\(fileName\);/);
+    assert.doesNotMatch(logs, /allow (write|update|delete|list)/);
+});
+
+test('Storage 규칙: 공지·셔틀 시간표는 관리자만 업로드한다', () => {
+    const notices = blockBody(storageRules, 'match /notices/{fileName}');
+    assert.match(notices, /allow get: if true;/);
+    assert.match(notices, /allow create: if isAdmin\(\) && isNewFileUpTo\(20\) && isImageFile\(fileName\);/);
+    assert.doesNotMatch(notices, /allow (write|update|delete|list)/);
+    const bus = blockBody(storageRules, 'match /terminal-bus/{fileName}');
+    assert.match(bus, /allow get: if true;/);
+    assert.match(bus, /allow create: if isAdmin\(\) && isNewFileUpTo\(20\) && isImageFile\(fileName\);/);
+});
+
+test('Storage 규칙: 게시판·댓글·선박·자료실·A/S 사진은 로그인 사용자 create 만 허용하고 형식·크기를 제한한다', () => {
+    const posts = blockBody(storageRules, 'match /posts/{fileName}');
+    assert.match(posts, /allow create: if isSignedIn\(\) && isNewFileUpTo\(10\) && !isActiveContent\(\);/);
+    const postComments = blockBody(storageRules, 'match /posts/comments/{fileName}');
+    assert.match(postComments, /allow create: if isSignedIn\(\) && isNewFileUpTo\(10\) && isImageFile\(fileName\);/);
+    const ships = blockBody(storageRules, 'match /ships/{fileName}');
+    assert.match(ships, /allow create: if isSignedIn\(\) && isNewFileUpTo\(20\) && isImageFile\(fileName\);/);
+    const shipComments = blockBody(storageRules, 'match /ships/comments/{fileName}');
+    assert.match(shipComments, /allow create: if isSignedIn\(\) && isNewFileUpTo\(10\) && isImageFile\(fileName\);/);
+    const archives = blockBody(storageRules, 'match /archives/{fileName}');
+    assert.match(archives, /allow create: if isSignedIn\(\) && isNewFileUpTo\(50\) && !isActiveContent\(\);/);
+    const as = blockBody(storageRules, 'match /terminal-as/{requestId}/{fileName}');
+    assert.match(as, /allow create: if isSignedIn\(\) && isNewFileUpTo\(10\) && isImageFile\(fileName\) && hasValidOwnerIfPresent\(\);/);
+    assert.match(as, /allow delete: if isAdmin\(\) \|\| isFileOwner\(\);/);
+    // 일반 게시판 허용이 댓글 하위 경로로 새지 않도록 단일 segment 와일드카드({fileName})만 쓴다
+    assert.doesNotMatch(storageRules, /match \/(posts|ships)\/\{allPaths=\*\*\}/);
+});
+
+test('Storage 규칙: 식단 사진은 식단 전용 토큰(mealUpload) 또는 관리자만, 허용된 터미널 경로만 쓴다', () => {
+    const hjnc = blockBody(storageRules, 'match /hjnc-meals/{fileName}');
+    assert.match(hjnc, /allow create: if \(isMealUploader\(\) \|\| isAdmin\(\)\) && isNewFileUpTo\(20\) && isImageFile\(fileName\);/);
+    const meals = blockBody(storageRules, 'match /terminal-meals/{terminalId}/{fileName}');
+    assert.match(meals, /isMealUploader\(\) \|\| isAdmin\(\)/);
+    assert.match(meals, /terminalId in \['bnct', 'dgt', 'bct', 'pnc', 'hpnt', 'pnit', 'bptc', 'hbct'\]/);
+    assert.doesNotMatch(meals, /'hjnc'/);
+});
+
+test('Storage 규칙: 토큰 없는 루트 기본 셔틀 이미지만 공개 GET, 루트 쓰기는 허용하지 않는다', () => {
+    const root = blockBody(storageRules, 'match /{fileName}');
+    assert.match(root, /allow get: if fileName == 'KakaoTalk_20260129_001114789\.jpg';/);
+    assert.doesNotMatch(root, /allow (create|write|delete|update|list)/);
+});
+
+test('Storage 규칙: 앱이 쓰는 모든 Storage 경로가 경로별 규칙으로 덮여 있고 list 호출이 없다', () => {
+    const prefixes = ['logs/', 'notices/', 'posts/', 'posts/comments/', 'ships/', 'ships/comments/', 'archives/', 'terminal-as/', 'hjnc-meals/', 'terminal-meals/', 'terminal-bus/'];
+    prefixes.forEach((prefix) => {
+        assert.ok(storageRules.includes(`match /${prefix}{`), `storage.rules 에 ${prefix} 경로 규칙이 없습니다`);
+    });
+    // 앱 코드가 실제로 쓰는 경로 (app.js · terminal-as.js)
+    assert.match(appJs, /storage\.ref\(`logs\/\$\{currentWorkerId\}\//);
+    assert.match(appJs, /storage\.ref\(`notices\//);
+    assert.match(appJs, /storage\.ref\(`posts\/\$\{Date\.now\(\)\}_\$\{index\}_/);
+    assert.match(appJs, /uploadCommentImageFile\(attachedFile, "posts\/comments"\)/);
+    assert.match(appJs, /uploadCommentImageFile\(attachedFile, "ships\/comments"\)/);
+    assert.match(appJs, /storage\.ref\(`ships\//);
+    assert.match(appJs, /storage\.ref\(`archives\//);
+    assert.match(appJs, /storage\.ref\(`terminal-bus\//);
+    assert.match(appJs, /const storagePath = terminalId === "hjnc" \? "hjnc-meals" : `terminal-meals\/\$\{terminalId\}`/);
+    assert.match(terminalAsJs, /const STORAGE_DIR = 'terminal-as'/);
+    // A/S 사진 삭제용 ownerUid 메타데이터(규칙의 isFileOwner 와 짝)
+    assert.match(terminalAsJs, /customMetadata = \{ ownerUid \}/);
+    assert.doesNotMatch(appJs, /storage\.ref\([^)]*\)\.list(All)?\(/, '앱은 Storage list 를 쓰지 않습니다');
+});
+
+test('Storage 규칙: 토큰 없는 기본 셔틀 이미지 파일명이 앱 상수와 일치한다', () => {
+    const m = appJs.match(/const DEFAULT_PNC_BUS_IMAGE_URL = "https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/]+\/o\/([^"?]+)\?alt=media"/);
+    assert.ok(m, 'DEFAULT_PNC_BUS_IMAGE_URL 상수를 찾지 못했습니다');
+    assert.ok(storageRules.includes(`fileName == '${m[1]}'`), `storage.rules 루트 공개 허용에 ${m[1]} 파일명이 필요합니다`);
 });
 
 test('firebase.json 이 storage.rules 를 배포 대상으로 연결한다', () => {
     const cfg = JSON.parse(readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
     assert.equal(cfg.storage && cfg.storage.rules, 'storage.rules', 'firebase.json 의 storage.rules 설정이 storage.rules 파일을 가리켜야 합니다');
 });
+
 
 /* ============================================================================
    ❤️ 좋아요 규칙 "의미" 검증 — 규칙 파일의 식을 그대로 JS 로 옮겨 실행합니다.
