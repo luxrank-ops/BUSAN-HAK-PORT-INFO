@@ -1188,14 +1188,87 @@ async function dgtHttpRequestText(
   }
 }
 
+// ============================================================================
+// 🛡️ /api/terminal-schedule 방어 (2026-12-26)
+//
+//  · 상위 터미널 사이트의 간헐 실패(타임아웃·순간 오류)로 500 이 나지 않도록
+//    ① 빠른 실패에 한해 1회 재시도, ② 진행 중 요청에 합류한 요청도 같은 폴백 적용,
+//    ③ Firestore 폴백 조회에 시간 제한을 둡니다.
+//  · 수집 결과가 0척인 정상 빈 응답(ok:true·empty:true)과 수집 실패(503·ok:false)를
+//    응답 모양으로 명확히 구분하고, 실패 응답에는 내부 오류 문구를 싣지 않습니다.
+// ============================================================================
+const SCHEDULE_RETRY_DELAY_MS = 300;
+/** 1차 수집이 이 시간 안에 실패했을 때만 한 번 더 시도합니다(화면 클라이언트는 8.5초에 요청을 끊습니다). */
+const SCHEDULE_RETRY_BUDGET_MS = 3500;
+/** 수집(1차+재시도)에 쓰는 전체 시간 한도 — 이 뒤에는 바로 이전 캐시 폴백으로 넘어갑니다. */
+const SCHEDULE_FETCH_DEADLINE_MS = 5000;
+const FIRESTORE_FALLBACK_TIMEOUT_MS = 1500;
+
+/** YYYY-MM-DD 형식이면서 실제 달력에 있는 날짜인지(예: 2027-02-31 거절) 검사합니다. */
+export function isValidScheduleDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/** 조회 기간(일) — 화면은 월간(전달 말일~다음달 1일, 최대 32일)을 요청합니다. */
+export function scheduleDateSpanDays(startDate: string, endDate: string): number {
+  return Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86400000);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 상위 터미널 수집 실패 시 빠른 실패에 한해 1회 재시도합니다. 전체 시간은 SCHEDULE_FETCH_DEADLINE_MS 로 묶습니다. */
+async function fetchTerminalScheduleWithRetry(
+  fetcher: (tid: string, s: string, e: string) => Promise<VesselScheduleItem[]>,
+  tid: string,
+  startDate: string,
+  endDate: string
+): Promise<VesselScheduleItem[]> {
+  const startedAt = Date.now();
+  const deadline = startedAt + SCHEDULE_FETCH_DEADLINE_MS;
+  try {
+    return await withTimeout(
+      fetcher(tid, startDate, endDate),
+      SCHEDULE_FETCH_DEADLINE_MS,
+      `${tid} 수집 제한 시간(${SCHEDULE_FETCH_DEADLINE_MS}ms) 초과`
+    );
+  } catch (firstError: any) {
+    const elapsed = Date.now() - startedAt;
+    if (elapsed > SCHEDULE_RETRY_BUDGET_MS) throw firstError;
+    console.warn(`[terminal-schedule] ${tid} 수집 실패(${elapsed}ms), 1회 재시도: ${firstError?.message || firstError}`);
+    await delayMs(SCHEDULE_RETRY_DELAY_MS);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw firstError;
+    return withTimeout(fetcher(tid, startDate, endDate), remaining, `${tid} 수집 제한 시간 초과`);
+  }
+}
+
 async function loadTerminalFallbackFromFirestore(tid: string): Promise<VesselScheduleItem[]> {
   try {
     if (getApps().length === 0) return [];
-    const snapshot = await getFirestore()
-      .collection('vessel_schedules_cache')
-      .where('TERMINAL', '==', tid.toUpperCase())
-      .limit(200)
-      .get();
+    const snapshot = await withTimeout(
+      getFirestore()
+        .collection('vessel_schedules_cache')
+        .where('TERMINAL', '==', tid.toUpperCase())
+        .limit(200)
+        .get(),
+      FIRESTORE_FALLBACK_TIMEOUT_MS,
+      'firestore fallback timeout'
+    );
     const items: VesselScheduleItem[] = [];
     snapshot.forEach((doc) => {
       const d = doc.data() || {};
@@ -1216,9 +1289,77 @@ async function loadTerminalFallbackFromFirestore(tid: string): Promise<VesselSch
       }
     });
     return items;
-  } catch {
+  } catch (err: any) {
+    console.warn(`[terminal-schedule] ${tid} Firestore 캐시 폴백 실패: ${err?.message || err}`);
     return [];
   }
+}
+
+export type TerminalScheduleMeta = {
+  vessels: VesselScheduleItem[];
+  stale: boolean;
+  cacheSource: 'fresh' | 'memory-cache' | 'stale-memory' | 'firestore-cache';
+};
+
+let terminalScheduleFetcherForTests: ((tid: string, s: string, e: string) => Promise<VesselScheduleItem[]>) | null = null;
+/** 회귀 테스트에서 터미널 사이트 대신 고정 수집기를 주입합니다. */
+export function setTerminalScheduleFetcherForTests(
+  fn: ((tid: string, s: string, e: string) => Promise<VesselScheduleItem[]>) | null
+): void {
+  terminalScheduleFetcherForTests = fn;
+}
+
+/** 회귀 테스트에서 특정 캐시를 만료 상태로 만들어 폴백 경로를 검증합니다. */
+export function expireTerminalScheduleCacheForTests(tid: string, startDate: string, endDate: string): void {
+  const entry = scheduleMemoryCache.get(`${tid.toLowerCase()}:${startDate}:${endDate}`);
+  if (entry) entry.expiresAt = 0;
+}
+
+/** 회귀 테스트에서 메모리 캐시·진행 중 요청·터미널 상태를 초기화합니다. */
+export function resetTerminalScheduleStateForTests(): void {
+  scheduleMemoryCache.clear();
+  inFlightSchedulePromises.clear();
+  terminalHealthMap.clear();
+  for (const tid of SUPPORTED_TERMINALS) {
+    terminalHealthMap.set(tid, {
+      terminal: tid.toUpperCase(),
+      status: 'healthy',
+      consecutiveFailures: 0,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      lastError: null,
+      staleServedCount: 0
+    });
+  }
+}
+
+/** 수집 실패 시 돌려줄 수 있는 이전 캐시(메모리 → 같은 터미널 다른 날짜 → Firestore)가 있으면 반환합니다. */
+async function resolveTerminalScheduleFallback(
+  tid: string,
+  cached: { vessels: VesselScheduleItem[] } | undefined
+): Promise<TerminalScheduleMeta | null> {
+  // 자가 격리 폴백 1: 메모리에 남아있는 이전 Stale 캐시 반환
+  if (cached && cached.vessels.length > 0) {
+    incrementTerminalStaleServed(tid);
+    return { vessels: cached.vessels, stale: true, cacheSource: 'stale-memory' };
+  }
+
+  // 자가 격리 폴백 2: 동일 터미널의 다른 날짜 범위 Stale 캐시 탐색
+  for (const [key, entry] of scheduleMemoryCache.entries()) {
+    if (key.startsWith(`${tid}:`) && entry.vessels.length > 0) {
+      incrementTerminalStaleServed(tid);
+      return { vessels: entry.vessels, stale: true, cacheSource: 'stale-memory' };
+    }
+  }
+
+  // 자가 격리 폴백 3: Firestore vessel_schedules_cache 폴백
+  const firestoreFallback = await loadTerminalFallbackFromFirestore(tid);
+  if (firestoreFallback.length > 0) {
+    incrementTerminalStaleServed(tid);
+    return { vessels: firestoreFallback, stale: true, cacheSource: 'firestore-cache' };
+  }
+
+  return null;
 }
 
 export async function fetchTerminalScheduleVesselsWithMeta(
@@ -1226,12 +1367,12 @@ export async function fetchTerminalScheduleVesselsWithMeta(
   startDate: string,
   endDate: string,
   customFetcher?: (tid: string, s: string, e: string) => Promise<VesselScheduleItem[]>
-): Promise<{ vessels: VesselScheduleItem[]; stale: boolean; cacheSource: 'fresh' | 'memory-cache' | 'stale-memory' | 'firestore-cache' }> {
+): Promise<TerminalScheduleMeta> {
   const tid = terminalId.toLowerCase();
   const cacheKey = `${tid}:${startDate}:${endDate}`;
   const now = Date.now();
   const cached = scheduleMemoryCache.get(cacheKey);
-  const fetcher = customFetcher || fetchTerminalScheduleVesselsUncached;
+  const fetcher = customFetcher || terminalScheduleFetcherForTests || fetchTerminalScheduleVesselsUncached;
 
   // 1) 신선한 캐시가 있으면 즉시 반환
   if (cached && cached.expiresAt > now) {
@@ -1244,7 +1385,7 @@ export async function fetchTerminalScheduleVesselsWithMeta(
   if (cached && cached.staleExpiresAt > now && health?.status === 'isolated' && !customFetcher) {
     incrementTerminalStaleServed(tid);
     if (!inFlightSchedulePromises.has(cacheKey)) {
-      const bgPromise = fetcher(tid, startDate, endDate)
+      const bgPromise = fetchTerminalScheduleWithRetry(fetcher, tid, startDate, endDate)
         .then((vessels) => {
           recordTerminalSuccess(tid);
           if (Array.isArray(vessels) && vessels.length > 0) {
@@ -1271,11 +1412,18 @@ export async function fetchTerminalScheduleVesselsWithMeta(
 
   const existingPromise = inFlightSchedulePromises.get(cacheKey);
   if (existingPromise) {
-    const vessels = await existingPromise;
-    return { vessels, stale: false, cacheSource: 'fresh' };
+    try {
+      const vessels = await existingPromise;
+      return { vessels, stale: false, cacheSource: 'fresh' };
+    } catch (err: any) {
+      // 진행 중이던 요청이 실패해도 합류한 요청은 같은 폴백(이전 캐시 → Firestore)을 적용받습니다.
+      const fallback = await resolveTerminalScheduleFallback(tid, cached);
+      if (fallback) return fallback;
+      throw err;
+    }
   }
 
-  const fetchPromise = fetcher(tid, startDate, endDate)
+  const fetchPromise = fetchTerminalScheduleWithRetry(fetcher, tid, startDate, endDate)
     .then((vessels) => {
       recordTerminalSuccess(tid);
       if (Array.isArray(vessels) && vessels.length > 0) {
@@ -1299,28 +1447,8 @@ export async function fetchTerminalScheduleVesselsWithMeta(
     return { vessels, stale: false, cacheSource: 'fresh' };
   } catch (err: any) {
     recordTerminalFailure(tid, err?.message || 'Terminal crawl failed');
-
-    // 자가 격리 폴백 1: 메모리에 남아있는 이전 Stale 캐시 반환
-    if (cached && cached.vessels.length > 0) {
-      incrementTerminalStaleServed(tid);
-      return { vessels: cached.vessels, stale: true, cacheSource: 'stale-memory' };
-    }
-
-    // 자가 격리 폴백 2: 동일 터미널의 다른 날짜 범위 Stale 캐시 탐색
-    for (const [key, entry] of scheduleMemoryCache.entries()) {
-      if (key.startsWith(`${tid}:`) && entry.vessels.length > 0) {
-        incrementTerminalStaleServed(tid);
-        return { vessels: entry.vessels, stale: true, cacheSource: 'stale-memory' };
-      }
-    }
-
-    // 자가 격리 폴백 3: Firestore vessel_schedules_cache 폴백
-    const firestoreFallback = await loadTerminalFallbackFromFirestore(tid);
-    if (firestoreFallback.length > 0) {
-      incrementTerminalStaleServed(tid);
-      return { vessels: firestoreFallback, stale: true, cacheSource: 'firestore-cache' };
-    }
-
+    const fallback = await resolveTerminalScheduleFallback(tid, cached);
+    if (fallback) return fallback;
     throw err;
   }
 }
@@ -1609,9 +1737,18 @@ export async function fetchTerminalScheduleVessels(terminalId: string, startDate
   return result.vessels;
 }
 
+/** 상위 터미널 사이트가 2xx 를 돌려주지 않으면 빈 목록이 아니라 수집 오류로 처리합니다(장애가 '정상 0척'으로 보이지 않게). */
+function assertUpstreamOk(res: { statusCode?: number }, tid: string, what: string): void {
+  const statusCode = Number(res?.statusCode ?? 200);
+  if (!Number.isFinite(statusCode) || statusCode < 200 || statusCode >= 300) {
+    throw new Error(`${tid} ${what} upstream HTTP ${statusCode}`);
+  }
+}
+
 async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: string, endDate: string): Promise<VesselScheduleItem[]> {
   if (tid === 'hjnc') {
     const pageRes = await httpsGetBuffer('https://www.hjnc.co.kr/esvc/vessel/berthScheduleT');
+    assertUpstreamOk(pageRes, 'hjnc', 'berthScheduleT');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1635,8 +1772,12 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
       'Content-Type': 'application/json',
       Referer: 'https://www.hjnc.co.kr/esvc/vessel/berthScheduleT'
     });
+    assertUpstreamOk(dataRes, 'hjnc', 'berthScheduleT/data');
 
     const parsed = JSON.parse(dataRes.body || '{}');
+    if (!parsed || typeof parsed !== 'object' || !('stringContent' in parsed)) {
+      throw new Error('hjnc berthScheduleT/data unexpected response');
+    }
     const list = parsed.stringContent ? JSON.parse(parsed.stringContent) : [];
     return (Array.isArray(list) ? list : []).map((v: any) => ({
       TERMINAL: 'HJNC',
@@ -1655,6 +1796,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
 
   if (tid === 'bnct') {
     const pageRes = await httpRequestText('https://info.bnctkorea.com/esvc/vessel/berthScheduleT');
+    assertUpstreamOk(pageRes, 'bnct', 'berthScheduleT');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1674,9 +1816,11 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
         Referer: 'https://info.bnctkorea.com/esvc/vessel/berthScheduleT'
       }
     });
+    assertUpstreamOk(dataRes, 'bnct', 'berthScheduleT/list');
 
     const list = JSON.parse(dataRes.body || '[]');
-    return (Array.isArray(list) ? list : []).map((v: any) => ({
+    if (!Array.isArray(list)) throw new Error('bnct berthScheduleT/list unexpected response');
+    return list.map((v: any) => ({
       TERMINAL: 'BNCT',
       VSL_NM: String(v.VSLNAME || '').trim(),
       BERTH_NO: String(v.BERTHNO || '').trim(),
@@ -1693,6 +1837,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
 
   if (tid === 'dgt') {
     const pageRes = await dgtHttpRequestText('https://www.dgtbusan.com/DGT/esvc/vessel/berthScheduleT');
+    assertUpstreamOk(pageRes, 'dgt', 'berthScheduleT');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1721,8 +1866,12 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
       },
       body: payload
     });
+    assertUpstreamOk(dataRes, 'dgt', 'vesselSchedule');
 
     const parsed = JSON.parse(dataRes.body || '{}');
+    if (!parsed || !Array.isArray(parsed.vesselSchedules)) {
+      throw new Error('dgt vesselSchedule unexpected response');
+    }
     const list = parsed.vesselSchedules || [];
     return (Array.isArray(list) ? list : []).map((v: any) => ({
       TERMINAL: 'DGT',
@@ -1753,6 +1902,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
     }
 
     const pageRes = pageSettled.value;
+    assertUpstreamOk(pageRes, 'pnc', 'Info.pnc');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1790,7 +1940,11 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
     }
 
     const statusList =
-      statusSettled.status === 'fulfilled' ? parsePncWorkStatusHtml(statusSettled.value.body) : [];
+      statusSettled.status === 'fulfilled' &&
+      statusSettled.value.statusCode >= 200 &&
+      statusSettled.value.statusCode < 300
+        ? parsePncWorkStatusHtml(statusSettled.value.body)
+        : [];
 
     return mergePncScheduleAndWorkStatus(collectedSchedules, statusList);
   }
@@ -1803,6 +1957,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
     const tmnCod = tid === 'hpnt' ? 'H' : 'P';
 
     const pageRes = await httpRequestText(baseUrl);
+    assertUpstreamOk(pageRes, tid, 'vslScheduleList');
     const rawCookies = pageRes.headers['set-cookie'] || [];
     const cookieHeader = Array.isArray(rawCookies)
       ? rawCookies.map((c: string) => c.split(';')[0]).join('; ')
@@ -1838,6 +1993,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
         },
         body: formBody
       });
+      assertUpstreamOk(postRes, tid, 'vslScheduleList POST');
       if (/class="color_/.test(postRes.body)) {
         html = postRes.body;
       }
@@ -1898,6 +2054,7 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
       },
       body: formBody
     });
+    assertUpstreamOk(res, 'bptc', 'berth_status');
 
     const tbodyMatch = res.body.match(/<tbody>([\s\S]*?)<\/tbody>/i);
     const tbody = tbodyMatch ? tbodyMatch[1] : res.body;
@@ -1956,12 +2113,16 @@ async function fetchTerminalScheduleVesselsUncached(tid: string, startDate: stri
             },
             body: formBody
           });
+          assertUpstreamOk(res, 'hbct', `sunsuk p${pageNum}`);
           return res.body;
         } catch {
           return '';
         }
       })
     );
+    if (pageBodies.every((body) => !body)) {
+      throw new Error('hbct sunsuk upstream unavailable');
+    }
 
     for (const body of pageBodies) {
       if (!body) continue;
@@ -6026,18 +6187,52 @@ app.get('/api/hjnc-schedule', async (req, res) => {
 });
 
 app.get('/api/terminal-schedule', async (req, res) => {
+  const terminal = String(req.query.terminal || 'hjnc').trim().toLowerCase();
+  if (!(SUPPORTED_TERMINALS as readonly string[]).includes(terminal)) {
+    res.status(400).json({
+      ok: false,
+      error: 'unsupported_terminal',
+      message: `지원하지 않는 터미널입니다: ${terminal}`,
+      supported: [...SUPPORTED_TERMINALS]
+    });
+    return;
+  }
+
+  const targetDate = String(req.query.date || '').trim();
+  let startDate = String(req.query.startDate || '').trim();
+  let endDate = String(req.query.endDate || '').trim();
+  const MAX_RANGE_DAYS = 62;
+
+  if (targetDate && !isValidScheduleDate(targetDate)) {
+    res.status(400).json({
+      ok: false,
+      error: 'invalid_date',
+      message: 'date 는 실제 달력에 있는 YYYY-MM-DD 날짜여야 합니다.'
+    });
+    return;
+  }
+
+  if (!startDate && !endDate) {
+    const range = buildKstDateRange(targetDate, 3, 5);
+    startDate = range.startDate;
+    endDate = range.endDate;
+  } else if (!isValidScheduleDate(startDate) || !isValidScheduleDate(endDate) || startDate > endDate) {
+    res.status(400).json({
+      ok: false,
+      error: 'invalid_date_range',
+      message: 'startDate·endDate 는 실제 달력에 있는 YYYY-MM-DD 날짜여야 하며 startDate 는 endDate 보다 늦을 수 없습니다.'
+    });
+    return;
+  } else if (scheduleDateSpanDays(startDate, endDate) > MAX_RANGE_DAYS) {
+    res.status(400).json({
+      ok: false,
+      error: 'invalid_date_range',
+      message: `조회 기간은 최대 ${MAX_RANGE_DAYS}일까지 가능합니다.`
+    });
+    return;
+  }
+
   try {
-    const terminal = String(req.query.terminal || 'hjnc').trim().toLowerCase();
-    const targetDate = String(req.query.date || '').trim();
-    let startDate = String(req.query.startDate || '').trim();
-    let endDate = String(req.query.endDate || '').trim();
-
-    if (!startDate || !endDate) {
-      const range = buildKstDateRange(targetDate, 3, 5);
-      startDate = range.startDate;
-      endDate = range.endDate;
-    }
-
     const result = await fetchTerminalScheduleVesselsWithMeta(terminal, startDate, endDate);
     res.json({
       ok: true,
@@ -6046,13 +6241,28 @@ app.get('/api/terminal-schedule', async (req, res) => {
       endDate,
       stale: result.stale,
       cacheSource: result.cacheSource,
+      // 정상 응답에서 수집된 선박이 0척인 경우(empty:true)와 수집 실패(503·ok:false)를 구분합니다.
+      empty: result.vessels.length === 0,
       total: result.vessels.length,
       vessels: result.vessels
     });
   } catch (error: any) {
-    res.status(500).json({
+    // 상위 터미널 사이트 장애로 지금 데이터를 만들 수 없고 폴백 캐시도 없을 때 — 내부 오류 문구는 응답에 싣지 않습니다.
+    console.error(`[terminal-schedule] ${terminal} ${startDate}~${endDate} 수집 실패:`, error?.message || error);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({
       ok: false,
-      error: error?.message || 'Failed to fetch terminal schedule'
+      error: 'terminal_schedule_unavailable',
+      message: '터미널 스케줄을 지금 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.',
+      retryable: true,
+      terminal,
+      startDate,
+      endDate,
+      stale: false,
+      empty: false,
+      total: 0,
+      vessels: []
     });
   }
 });
