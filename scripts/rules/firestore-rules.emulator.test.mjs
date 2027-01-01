@@ -294,6 +294,22 @@ if (!EMULATOR_AVAILABLE) {
             await seedShip();
             await ok(updateDoc(shipRef(worker()), { deletedAt: new Date(), deletedBy: 'worker-a' }));
         });
+
+        test('비밀번호가 없는 레거시 선박은 관리자만 첫 비밀번호를 정해 수정할 수 있다', async () => {
+            await seed(async (db) => {
+                await setDoc(doc(db, 'ships/legacy1'), { shipName: 'KMTC MUNDRA', views: 3 });
+            });
+            const legacyRef = (ctx) => doc(ctx, 'ships/legacy1');
+            const payload = { shipName: 'KMTC MUNDRA', password: SHA, difficulty: 3, tags: ['#외줄콘'], imageUrl: 'https://example.com/ship.jpg' };
+            // 일반 로그인(익명) 사용자는 거부 — 예전처럼 비밀번호 비교 오류로 거부되지 않고 명시적으로 막힙니다.
+            await denied(updateDoc(legacyRef(stranger()), payload));
+            await denied(updateDoc(legacyRef(worker()), payload));
+            // 관리자(admin_luxrank)만 허용 — 첫 비밀번호가 저장됩니다.
+            await ok(updateDoc(legacyRef(admin()), payload));
+            // 첫 비밀번호가 저장된 뒤에는 다른 비밀번호로 바꿀 수 없습니다.
+            await denied(updateDoc(legacyRef(admin()), { ...payload, password: OTHER_SHA }));
+            await ok(updateDoc(legacyRef(admin()), { ...payload, difficulty: 4 }));
+        });
     });
 
     /** 어떤 조작에서 실패했는지 라벨로 알 수 있게 합니다(에뮬레이터 오류 메시지가 길어 구분하기 어렵습니다). */

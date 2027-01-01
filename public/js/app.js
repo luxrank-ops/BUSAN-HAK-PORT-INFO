@@ -10534,6 +10534,43 @@ async function addShipInfo() {
         finalizeSave();
     }
 }
+/**
+ * 관리자 비밀번호를 서버(/api/auth-session mode:'admin')로 확인하고 admin Custom Token 으로 로그인합니다.
+ * verifyAdmin() 의 서버 인증 단계만 뗀 것 — 이미 입력받은 비밀번호를 다시 묻지 않고 관리자 세션만 세울 때 씁니다.
+ * (레거시 선박 문서처럼 firestore.rules 가 관리자 토큰을 요구하는 수정에서 사용)
+ */
+async function establishAdminSessionWithPassword(rawPassword) {
+    const raw = String(rawPassword || "").trim();
+    if (!raw) return false;
+    try {
+        const serverAuth = await fetchPortApiJson("/api/auth-session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "admin", password: raw })
+        });
+        if (serverAuth && serverAuth.status === 429) {
+            alert("⚠️ 시도 횟수가 초과되었습니다. 잠시 후 다시 시도해 주세요.");
+            return false;
+        }
+        if (serverAuth && serverAuth.status === 401) {
+            alert("⚠️ 비밀번호가 틀렸습니다.");
+            return false;
+        }
+        if (serverAuth && serverAuth.status === 200 && serverAuth.data && serverAuth.data.ok) {
+            if (serverAuth.data.token) saveAdminSessionToken(serverAuth.data.token, serverAuth.data.expiresAt);
+            if (serverAuth.data.customToken && auth && typeof auth.signInWithCustomToken === "function") {
+                const adminCred = await auth.signInWithCustomToken(serverAuth.data.customToken);
+                if (adminCred && adminCred.user) currentAuthUser = adminCred.user;
+            }
+            isAdminSessionVerified = true;
+            try { sessionStorage.setItem("busanPortAdminVerified", "1"); } catch (e) {}
+            return true;
+        }
+    } catch (e) {
+        // 오프라인·로컬 개발 환경 — 여기서는 관리자 세션을 세울 수 없습니다.
+    }
+    return false;
+}
 async function tryEditShip(id, name, feat, savedPw) {
     const shipObj = (allShipsData || []).find(s => s.id === id);
     const finalPw = shipObj ? (shipObj.password || "") : savedPw;
@@ -10544,11 +10581,21 @@ async function tryEditShip(id, name, feat, savedPw) {
     const isAuthor = await verifyPasswordMatch(inputPw, finalPw);
     const inputHash = await sha256Hex(inputPw);
     const isAdmin = isAdminSessionVerified || isAcceptedAdminPasswordHash(inputHash);
-    if (isAuthor || isAdmin) {
-        startEditShip(id, finalName, finalFeat, isAuthor ? inputPw.trim() : (finalPw || inputPw.trim()));
-    } else {
+    if (!isAuthor && !isAdmin) {
         alert("⚠️ 권한이 없습니다. 비밀번호를 확인하세요.");
+        return;
     }
+    // 레거시 선박 문서(저장된 비밀번호 없음)와 다른 사람이 등록한 선박(authorUid 있음)은
+    // firestore.rules 가 관리자(admin Custom Token)에게만 수정을 허용합니다.
+    // 로컬 해시 비교만으로 통과한 경우 서버 관리자 인증을 먼저 세웁니다.
+    if (!isAuthor && !hasServerBackedAdminAccess()) {
+        const serverAdmin = await establishAdminSessionWithPassword(inputPw);
+        if (!serverAdmin) {
+            alert("⚠️ 관리자 서버 인증에 실패해 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+            return;
+        }
+    }
+    startEditShip(id, finalName, finalFeat, isAuthor ? inputPw.trim() : (finalPw || inputPw.trim()));
 }
 function startEditShip(id, name, feat, verifiedPw = "") {
     currentEditShipId = id;

@@ -329,6 +329,17 @@ service cloud.firestore {
         incoming().views == ((!('views' in existing()) || !(existing().views is int) || existing().views < 0) ? 1 : existing().views + 1);
     }
 
+    // 🚢 저장된 비밀번호(64자 SHA-256)가 있는 선박 문서인지 판별합니다.
+    //    2026년 이전에 이관된 레거시 선박 문서 683척은 password 도 authorUid 도 없습니다.
+    //    예전 수정 규칙은 `incoming().password == existing().password` 를 항상 평가해서
+    //    password 필드가 없는 문서는 비교 자체가 규칙 오류가 나 관리자도 수정(사진·태그·난이도 추가)을
+    //    할 수 없었습니다(2027-01-02 선박도감 사진 업로드 "Missing or insufficient permissions.").
+    //    → 저장된 비밀번호가 없는 문서만, 서버 관리자 인증(isAdmin())을 거친 사람이 첫 비밀번호를
+    //      정해 저장하는 수정을 허용합니다. 일반 로그인 사용자에게는 계속 거부됩니다.
+    function hasStoredShipPassword() {
+      return resource != null && 'password' in existing() && isSha256Hash(existing().password);
+    }
+
     match /notices/{noticeId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && (isAdmin() || isAutoNoticeId(noticeId));
@@ -378,7 +389,8 @@ service cloud.firestore {
         isValidViewCountIncrement() ||
         isValidLikeToggle() ||
         (isAuthorOrLegacy() && incoming().shipName is string && incoming().shipName.size() <= 120 &&
-          isSha256Hash(incoming().password) && incoming().password == existing().password &&
+          isSha256Hash(incoming().password) &&
+          (hasStoredShipPassword() ? incoming().password == existing().password : isAdmin()) &&
           keepsNanWorkUntouched()) ||
         (isAuthorOrLegacy() && isValidSoftDelete())
       );
