@@ -66,6 +66,17 @@ test('수정 시 비밀번호를 바꿀 수 없다 (글 잠금 공격 차단)', 
     assert.match(posts, /isValidBoardPost\(incoming\(\)\) && incoming\(\)\.password == existing\(\)\.password/);
 });
 
+test('비밀번호가 없는 레거시 선박 수정은 관리자만 허용한다', () => {
+    // 2027-01-02: password 필드가 없는 레거시 선박은 비교 자체가 규칙 오류 → 관리자도 사진·태그를 못 넣던 문제.
+    assert.match(rules, /function hasStoredShipPassword\(\)/);
+    const ships = blockBody(rules, 'match /ships/{shipId}');
+    assert.match(
+        ships,
+        /hasStoredShipPassword\(\) \? incoming\(\)\.password == existing\(\)\.password : isAdmin\(\)/,
+        '레거시(비밀번호 없음) 선박은 관리자에게만 첫 비밀번호 설정을 허용해야 합니다'
+    );
+});
+
 test('소프트 삭제는 삭제 표시 필드만 바꿀 수 있다', () => {
     assert.match(rules, /function isValidSoftDelete\(\)/);
     assert.match(
