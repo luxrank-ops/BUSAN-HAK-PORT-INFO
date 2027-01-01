@@ -10585,9 +10585,10 @@ async function tryEditShip(id, name, feat, savedPw) {
         alert("⚠️ 권한이 없습니다. 비밀번호를 확인하세요.");
         return;
     }
-    // 레거시 선박 문서(저장된 비밀번호 없음)는 firestore.rules 가 관리자(admin Custom Token)에게만
-    // 첫 비밀번호 설정을 허용합니다. 로컬 해시 비교만으로 통과한 경우 서버 관리자 인증을 먼저 세웁니다.
-    if (!finalPw && !hasServerBackedAdminAccess()) {
+    // 레거시 선박 문서(저장된 비밀번호 없음)와 다른 사람이 등록한 선박(authorUid 있음)은
+    // firestore.rules 가 관리자(admin Custom Token)에게만 수정을 허용합니다.
+    // 로컬 해시 비교만으로 통과한 경우 서버 관리자 인증을 먼저 세웁니다.
+    if (!isAuthor && !hasServerBackedAdminAccess()) {
         const serverAdmin = await establishAdminSessionWithPassword(inputPw);
         if (!serverAdmin) {
             alert("⚠️ 관리자 서버 인증에 실패해 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.");
