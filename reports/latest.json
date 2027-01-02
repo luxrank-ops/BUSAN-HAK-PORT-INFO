@@ -1,7 +1,7 @@
 {
-  "kstDate": "2027-01-01",
-  "generatedAt": "2027-01-01T00:10:22.248Z",
-  "kstDateTime": "2027-01-01 (금) 09:10:22 KST",
+  "kstDate": "2027-01-02",
+  "generatedAt": "2027-01-02T00:32:47.235Z",
+  "kstDateTime": "2027-01-02 (토) 09:32:47 KST",
   "summary": {
     "total": 127,
     "pass": 127,
@@ -805,7 +805,7 @@
       "category": "보안·인증",
       "name": "firestore.rules 크기",
       "status": "PASS",
-      "detail": "33KB",
+      "detail": "34KB",
       "severity": "info"
     },
     {
