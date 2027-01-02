@@ -4491,7 +4491,7 @@ async function submitHjncMealUpload() {
 function requestHjncMealUpload() { pickHjncMealFile(); }
 function uploadHjncMealImage(input) { handleHjncMealFileSelected(input); }
 async function deleteTickerMsg(type, index){ if(!confirm("삭제하시겠습니까?")) return; if(type === 'admin') { delete globalTickerData.adminMessage; await db.collection('settings').doc('banner').update({ adminMessage: firebase.firestore.FieldValue.delete() }); } else { globalTickerData.userMessages.splice(index, 1); await db.collection('settings').doc('banner').update({ userMessages: globalTickerData.userMessages }); } renderTickerList(); showToast("삭제되었습니다."); }
-function downloadWorkLogsExcel() { if (!currentWorkerId || Object.keys(adminWorkLogs).length === 0) { return alert("다운로드할 근무 기록 데이터가 없습니다."); } trackAppEvent('actions', 'excel_dl'); let csvContent = "\uFEFF날짜,배 이름,임금 1,임금 2,임금 3,임금 4,총임금,근무자,메모\n"; const sortedDates = Object.keys(adminWorkLogs).sort(); sortedDates.forEach(date => { const d = adminWorkLogs[date]; const ship = d.shipName || ""; const w1 = d.wage1 || 0; const w2 = d.wage2 || 0; const w3 = d.wage3 || 0; const w4 = d.wage4 || 0; const total = d.totalPay || (Number(w1) + Number(w2) + Number(w3) + Number(w4)); const workers = (d.coworkers || "").replace(/,/g, " "); const memo = (d.memo || "").replace(/\n/g, " ").replace(/,/g, " "); csvContent += `${date},${ship},${w1},${w2},${w3},${w4},${total},${workers},${memo}\n`; }); const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); const monthTitle = document.getElementById('calMonthYear').innerText; link.href = url; link.download = `${currentWorkerId}_${monthTitle}_근무기록.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link); showToast("📊 엑셀 파일이 다운로드 폴더에 저장되었습니다!"); }
+function downloadWorkLogsExcel() { if (!currentWorkerId || Object.keys(adminWorkLogs).length === 0) { return alert("다운로드할 근무 기록 데이터가 없습니다."); } trackAppEvent('actions', 'excel_dl'); let csvContent = "\uFEFF날짜,구분,배 이름,임금 1,임금 2,임금 3,임금 4,총임금,근무자,메모\n"; const sortedDates = Object.keys(adminWorkLogs).sort(); sortedDates.forEach(date => { const d = adminWorkLogs[date]; const typeLabel = (typeof getWorkLogDayTypeMeta === "function" ? getWorkLogDayTypeMeta(d.dayType).label : "근무"); const ship = d.shipName || ""; const w1 = d.wage1 || 0; const w2 = d.wage2 || 0; const w3 = d.wage3 || 0; const w4 = d.wage4 || 0; const total = d.totalPay || (Number(w1) + Number(w2) + Number(w3) + Number(w4)); const workers = (d.coworkers || "").replace(/,/g, " "); const memo = (d.memo || "").replace(/\n/g, " ").replace(/,/g, " "); csvContent += `${date},${typeLabel},${ship},${w1},${w2},${w3},${w4},${total},${workers},${memo}\n`; }); const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); const monthTitle = document.getElementById('calMonthYear').innerText; link.href = url; link.download = `${currentWorkerId}_${monthTitle}_근무기록.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link); showToast("📊 엑셀 파일이 다운로드 폴더에 저장되었습니다!"); }
 let latestMonthlyStatsCache = { total: 0, w1Sum: 0, w2Sum: 0, w3Sum: 0, w4Sum: 0, days: 0, avg: 0 };
 let monthlyGoalAmount = Number(localStorage.getItem("busanPortMonthlyGoal")) || 4500000;
 function updateMonthlyGoalGaugeUI(currentTotal = 0, currentDays = 0) {
@@ -6384,8 +6384,9 @@ function generateReceiptCanvas(mode) {
             sortedDates.forEach(dStr => {
                 const d = adminWorkLogs[dStr];
                 if (d) {
+                    const dMeta = (typeof getWorkLogDayTypeMeta === "function") ? getWorkLogDayTypeMeta(d.dayType) : { label: "근무" };
                     lines.push({
-                        label: `${dStr.slice(5)} · ${d.shipName || "선박 미입력"}`,
+                        label: `${dStr.slice(5)} · ${d.shipName || (dMeta.label !== "근무" ? dMeta.label : "선박 미입력")}`,
                         value: `${(Number(d.totalPay) || 0).toLocaleString()}원`
                     });
                 }
@@ -6614,8 +6615,14 @@ async function shareOrCopyAppPromo() {
 }
 function updateMonthlyStatsUI(logsMap) {
     let total = 0, w1Sum = 0, w2Sum = 0, w3Sum = 0, w4Sum = 0, days = 0;
+    let annualDays = 0, halfDays = 0, offDays = 0;
     Object.values(logsMap || {}).forEach(d => {
         if (!d) return;
+        if (d.dayType === "annual") annualDays += 1;
+        else if (d.dayType === "half_am" || d.dayType === "half_pm") halfDays += 1;
+        else if (d.dayType === "off") offDays += 1;
+        // 연차·반차·휴무는 출근 일수·급여·일평균에서 제외합니다.
+        if (d.dayType === "annual" || d.dayType === "half_am" || d.dayType === "half_pm" || d.dayType === "off") return;
         const w1 = Number(d.wage1) || 0;
         const w2 = Number(d.wage2) || 0;
         const w3 = Number(d.wage3) || 0;
@@ -6629,12 +6636,15 @@ function updateMonthlyStatsUI(logsMap) {
         w4Sum += w4;
     });
     const avg = days > 0 ? Math.round(total / days) : 0;
-    latestMonthlyStatsCache = { total, w1Sum, w2Sum, w3Sum, w4Sum, days, avg };
+    const leaveDays = annualDays + halfDays * 0.5;
+    latestMonthlyStatsCache = { total, w1Sum, w2Sum, w3Sum, w4Sum, days, avg, annualDays, halfDays, offDays, leaveDays };
     const totalEl = document.getElementById('monthlyTotalDisplay');
     const daysEl = document.getElementById('monthlyWorkDays');
     const avgEl = document.getElementById('monthlyAvgPay');
     const splitEl = document.getElementById('monthlySplitPay');
     const logSubMeta = document.getElementById('logCardSubMeta');
+    const annualEl = document.getElementById('monthlyAnnualDays');
+    const offEl = document.getElementById('monthlyOffDays');
     if (totalEl) totalEl.innerText = `이번 달 총액: ${total.toLocaleString()}원`;
     if (daysEl) daysEl.innerText = `${days}일`;
     if (avgEl) avgEl.innerText = `${avg.toLocaleString()}원`;
@@ -6643,8 +6653,13 @@ function updateMonthlyStatsUI(logsMap) {
         const lastUsed = Math.max(1, ...splitParts.map((v, i) => (v > 0 ? i + 1 : 0)), 2);
         splitEl.innerText = splitParts.slice(0, lastUsed).map(v => `${(v/10000).toFixed(0)}만`).join(" / ");
     }
+    const leaveText = (Number.isInteger(leaveDays) ? String(leaveDays) : leaveDays.toFixed(1));
+    if (annualEl) annualEl.innerText = `${leaveText}일${halfDays > 0 ? ` (반차 ${halfDays}회 포함)` : ""}`;
+    if (offEl) offEl.innerText = `${offDays}일`;
     if (logSubMeta) {
-        logSubMeta.innerText = days > 0 ? `이번 달 출근 ${days}일 · ${(total/10000).toFixed(0)}만 원` : `날짜 클릭 기록 · 월간 정산 관리`;
+        if (days > 0) logSubMeta.innerText = `이번 달 출근 ${days}일 · ${(total/10000).toFixed(0)}만 원`;
+        else if (leaveDays > 0 || offDays > 0) logSubMeta.innerText = `이번 달 연차 ${leaveText}일 · 휴무 ${offDays}일`;
+        else logSubMeta.innerText = `날짜 클릭 기록 · 월간 정산 관리`;
     }
     updateMonthlyGoalGaugeUI(total, days);
     renderWorkLogQuickChips();
@@ -6683,6 +6698,8 @@ function buildWorkHourStats(logs) {
     };
     list.forEach(log => {
         if (!log) return;
+        // 연차·반차·휴무는 근무시간·근무일수 통계에서 제외합니다(기존 기록은 dayType 없음 → 근무).
+        if (log.dayType === "annual" || log.dayType === "half_am" || log.dayType === "half_pm" || log.dayType === "off") return;
         const wt = extractWorkLogTimeAndWageMetrics(log);
         const pay = Number(wt && wt.totalPay) || 0;
         // 금액·선박·동료·메모가 모두 비어 있는 빈 기록은 근무일수에서 제외합니다.
@@ -7011,8 +7028,13 @@ function renderCalendar(y, m){
                     const el = document.getElementById(`cal-day-${day}`);
                     if(el) {
                         el.classList.add('has-data');
+                        const dayTypeInfo = (typeof getWorkLogDayTypeMeta === "function") ? getWorkLogDayTypeMeta(data.dayType) : { badge: "", cls: "" };
+                        if (dayTypeInfo.cls) el.classList.add("is-leave-day", `is-leave-${dayTypeInfo.cls}`);
+                        if (dayTypeInfo.badge) {
+                            el.insertAdjacentHTML('beforeend', `<div class="cal-leave-tag is-${dayTypeInfo.cls}">${escapeShipCommentHtml(dayTypeInfo.badge)}</div>`);
+                        }
                         const payNum = Number(data.totalPay) || 0;
-                        if (payNum > 0 && !el.querySelector('.cal-pay-tag')) {
+                        if (!dayTypeInfo.badge && payNum > 0 && !el.querySelector('.cal-pay-tag')) {
                             const manVal = (payNum / 10000).toFixed(payNum % 10000 === 0 ? 0 : 1);
                             el.insertAdjacentHTML('beforeend', `<div class="cal-pay-tag">${manVal}만</div>`);
                         }
@@ -7089,6 +7111,12 @@ function extractWorkLogTimeAndWageMetrics(log) {
         return out;
     };
     const d = log || {};
+    // 연차·반차·휴무 기록은 작업시간·책정 금액 0으로 돌려 근무 집계를 왜곡하지 않습니다.
+    if (d.dayType === "annual" || d.dayType === "half_am" || d.dayType === "half_pm" || d.dayType === "off") {
+        return { date: String(d.date || ""), totalHours: 0, dayHours: 0, nightHours: 0, weekendHours: 0,
+            weekdayDayHours: 0, weekdayNightHours: 0, weekendDayHours: 0, weekendNightHours: 0,
+            dayAmt: 0, nightAmt: 0, weekendAmt: 0, skilledAmt: 0, extraAmt: 0, totalPay: 0, wage1: 0, wage2: 0, wage3: 0, wage4: 0, source: "leave", estimated: false, hasTime: false };
+    }
     const dateStr = String(d.date || "");
     const yearNum = parseInt(dateStr.slice(0, 4), 10) || 2026;
     let baseRate = RATE_BY_YEAR[yearNum] || 10320;
@@ -7278,8 +7306,9 @@ function aggregateWorkTimeMetrics(logs) {
     const out = { days: 0, totalHours: 0, dayHours: 0, nightHours: 0, weekendHours: 0, dayAmt: 0, nightAmt: 0, weekendAmt: 0, skilledAmt: 0, extraAmt: 0, totalPay: 0, wage1: 0, wage2: 0, wage3: 0, wage4: 0, estimatedDays: 0, timeRecordedDays: 0 };
     list.forEach(log => {
         if (!log) return;
+        const isLeaveLog = log.dayType === "annual" || log.dayType === "half_am" || log.dayType === "half_pm" || log.dayType === "off";
         const pay = Number(log.totalPay) || ((Number(log.wage1) || 0) + (Number(log.wage2) || 0) + (Number(log.wage3) || 0) + (Number(log.wage4) || 0));
-        if (pay > 0 || log.shipName || log.memo || log.coworkers) out.days += 1;
+        if (!isLeaveLog && (pay > 0 || log.shipName || log.memo || log.coworkers)) out.days += 1;
         const wt = extractWorkLogTimeAndWageMetrics(log);
         out.totalHours += wt.totalHours; out.dayHours += wt.dayHours; out.nightHours += wt.nightHours; out.weekendHours += wt.weekendHours;
         out.dayAmt += wt.dayAmt; out.nightAmt += wt.nightAmt; out.weekendAmt += wt.weekendAmt; out.skilledAmt += wt.skilledAmt; out.extraAmt += wt.extraAmt;
@@ -7411,6 +7440,8 @@ async function loadAndRenderYearlyD3Chart(year) {
             snap.forEach(doc => {
                 const d = doc.data();
                 if (isDeletedRecord(d) || d.workerId !== currentWorkerId || !d.date) return;
+                // 연차·반차·휴무는 연간 근무일수·급여·작업시간 그래프에서 제외합니다.
+                if (d.dayType === "annual" || d.dayType === "half_am" || d.dayType === "half_pm" || d.dayType === "off") return;
                 const mIdx = parseInt(d.date.split("-")[1], 10) - 1;
                 if (mIdx >= 0 && mIdx < 12) {
                     const pay = extractWorkLogTimeAndWageMetrics(d).totalPay;
@@ -7854,7 +7885,79 @@ function autoGrowWorkLogMemo(el) {
         target.style.setProperty('height', (target.scrollHeight + borderPx) + 'px', 'important');
     } catch (err) { /* 측정 실패 시 기본 스타일 유지 */ }
 }
-function clickDate(dStr){ document.getElementById('selectedDateText').innerText = dStr; document.getElementById('dailyLogForm').classList.remove('hidden'); document.getElementById('dailyLogForm').setAttribute('data-date', dStr); const d = adminWorkLogs[dStr]; document.getElementById('logShipName').value = d ? (d.shipName || '') : ''; document.getElementById('logWage1').value = d ? (d.wage1 || '') : ''; document.getElementById('logWage2').value = d ? (d.wage2 || '') : ''; const logWage3El = document.getElementById('logWage3'); if (logWage3El) logWage3El.value = d ? (d.wage3 || '') : ''; const logWage4El = document.getElementById('logWage4'); if (logWage4El) logWage4El.value = d ? (d.wage4 || '') : ''; document.getElementById('logCoworkers').value = d ? (d.coworkers || '') : ''; document.getElementById('logMemo').value = d ? d.memo : ''; autoGrowWorkLogMemo(document.getElementById('logMemo')); const img = document.getElementById('logImagePreview'); if(d && d.imageUrl){ img.src = d.imageUrl; img.style.display = 'block'; } else { img.style.display = 'none'; img.src = ""; } document.getElementById('logImageInput').value = ''; setWorklogScheduleDateInput(dStr); updateWorklogDoubleOrderStatus(); renderWorkLogQuickChips(dStr); }
+/* ===== 근무일지 구분: 근무 · 연차 · 반차(오전/오후) · 휴무 (2027-01-02) =====
+   dayType 필드가 없는 기존 기록은 전부 '근무'로 읽습니다(하위 호환).
+   연차·반차·휴무는 근무일수·급여·근무시간 집계에서 제외하고 별도 일수로 셉니다. */
+const WORK_LOG_DAY_TYPES = ["work", "annual", "half_am", "half_pm", "off"];
+const WORK_LOG_LEAVE_TYPES = ["annual", "half_am", "half_pm", "off"];
+const WORK_LOG_DAY_TYPE_META = {
+    work: { label: "근무", badge: "", cls: "" },
+    annual: { label: "연차", badge: "연차", cls: "annual" },
+    half_am: { label: "반차(오전)", badge: "오전 반차", cls: "half" },
+    half_pm: { label: "반차(오후)", badge: "오후 반차", cls: "half" },
+    off: { label: "휴무", badge: "휴무", cls: "off" }
+};
+let workLogFormDayType = "work";
+let workLogWorkFieldDraft = null;
+let workLogMemoDefaultPlaceholder = null;
+function normalizeWorkLogDayType(value) { return WORK_LOG_DAY_TYPES.includes(value) ? value : "work"; }
+function isWorkLogLeaveDayType(value) { return WORK_LOG_LEAVE_TYPES.includes(normalizeWorkLogDayType(value)); }
+function getWorkLogDayTypeMeta(value) { return WORK_LOG_DAY_TYPE_META[normalizeWorkLogDayType(value)] || WORK_LOG_DAY_TYPE_META.work; }
+function getWorkLogFormDayType() { return normalizeWorkLogDayType(workLogFormDayType); }
+function readWorkLogWorkFieldValues() {
+    const val = (id) => { const el = document.getElementById(id); return el ? String(el.value ?? "") : ""; };
+    return { shipName: val("logShipName"), wage1: val("logWage1"), wage2: val("logWage2"), wage3: val("logWage3"), wage4: val("logWage4"), coworkers: val("logCoworkers") };
+}
+function writeWorkLogWorkFieldValues(values) {
+    const v = values || {};
+    const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value ?? ""; };
+    set("logShipName", v.shipName); set("logWage1", v.wage1); set("logWage2", v.wage2); set("logWage3", v.wage3); set("logWage4", v.wage4); set("logCoworkers", v.coworkers);
+}
+function applyWorkLogDayTypeUI(type) {
+    const t = normalizeWorkLogDayType(type);
+    workLogFormDayType = t;
+    const leave = isWorkLogLeaveDayType(t);
+    const buttons = (typeof document.querySelectorAll === "function") ? document.querySelectorAll(".worklog-daytype-btn") : [];
+    if (buttons && typeof buttons.forEach === "function") {
+        buttons.forEach(btn => {
+            const on = (btn.getAttribute("data-daytype") || (btn.dataset && btn.dataset.daytype)) === t;
+            btn.classList.toggle("is-active", on);
+            if (typeof btn.setAttribute === "function") btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+    }
+    const workFields = document.getElementById("worklogWorkFields");
+    if (workFields) workFields.classList.toggle("hidden", leave);
+    const memo = document.getElementById("logMemo");
+    if (memo) {
+        if (workLogMemoDefaultPlaceholder === null) workLogMemoDefaultPlaceholder = memo.placeholder || "작업 내용...";
+        memo.placeholder = leave ? "사유 메모 (예: 연차·반차·휴무 사유)" : workLogMemoDefaultPlaceholder;
+    }
+}
+function selectWorkLogDayType(type) {
+    const next = normalizeWorkLogDayType(type);
+    const prev = getWorkLogFormDayType();
+    if (next === prev) { applyWorkLogDayTypeUI(next); return; }
+    const wasLeave = isWorkLogLeaveDayType(prev);
+    const willLeave = isWorkLogLeaveDayType(next);
+    if (!wasLeave && willLeave) {
+        workLogWorkFieldDraft = readWorkLogWorkFieldValues();
+        writeWorkLogWorkFieldValues({});
+    } else if (wasLeave && !willLeave) {
+        if (workLogWorkFieldDraft) { writeWorkLogWorkFieldValues(workLogWorkFieldDraft); workLogWorkFieldDraft = null; }
+    }
+    applyWorkLogDayTypeUI(next);
+    if (typeof updateWorklogDoubleOrderStatus === "function") updateWorklogDoubleOrderStatus();
+    if (typeof autoGrowWorkLogMemo === "function") autoGrowWorkLogMemo(document.getElementById("logMemo"));
+}
+function prepareWorkLogDayTypeForDate(type) {
+    workLogWorkFieldDraft = null;
+    applyWorkLogDayTypeUI(type || "work");
+}
+function resetWorkLogDayTypeUI() {
+    workLogWorkFieldDraft = null;
+    applyWorkLogDayTypeUI("work");
+}
+function clickDate(dStr){ document.getElementById('selectedDateText').innerText = dStr; document.getElementById('dailyLogForm').classList.remove('hidden'); document.getElementById('dailyLogForm').setAttribute('data-date', dStr); const d = adminWorkLogs[dStr]; document.getElementById('logShipName').value = d ? (d.shipName || '') : ''; document.getElementById('logWage1').value = d ? (d.wage1 || '') : ''; document.getElementById('logWage2').value = d ? (d.wage2 || '') : ''; const logWage3El = document.getElementById('logWage3'); if (logWage3El) logWage3El.value = d ? (d.wage3 || '') : ''; const logWage4El = document.getElementById('logWage4'); if (logWage4El) logWage4El.value = d ? (d.wage4 || '') : ''; document.getElementById('logCoworkers').value = d ? (d.coworkers || '') : ''; document.getElementById('logMemo').value = d ? d.memo : ''; autoGrowWorkLogMemo(document.getElementById('logMemo')); const img = document.getElementById('logImagePreview'); if(d && d.imageUrl){ img.src = d.imageUrl; img.style.display = 'block'; } else { img.style.display = 'none'; img.src = ""; } document.getElementById('logImageInput').value = ''; setWorklogScheduleDateInput(dStr); updateWorklogDoubleOrderStatus(); renderWorkLogQuickChips(dStr); if (typeof prepareWorkLogDayTypeForDate === "function") prepareWorkLogDayTypeForDate((d && d.dayType) || "work"); }
 function trySaveWorkLog(){ if(currentWorkerId) saveWorkLog(); else document.getElementById('loginModal').style.display = 'flex'; }
 
 // 저장 안내가 뜨면 길게 이어지는 입력 폼의 하단 저장 버튼을 바로 찾을 수 있게 합니다.
@@ -8002,8 +8105,11 @@ function saveWorkLog(){
     btn.innerText = "저장 중... (0%)"; 
     btn.disabled = true; 
 
+    // 근무 구분(근무·연차·반차·휴무) — 연차·휴무는 근무 전용 칸을 비워 저장합니다.
+    const dayType = (typeof getWorkLogFormDayType === "function") ? getWorkLogFormDayType() : "work";
+    const isLeaveDay = dayType !== "work";
     // 저장 시에도 같은 날짜의 같은 선박은 하나만 남깁니다(수동 입력·붙여넣기 우회 방지).
-    const dedupedShipNames = normalizeWorklogShipInput();
+    const dedupedShipNames = isLeaveDay ? { unique: [], duplicates: [] } : normalizeWorklogShipInput();
     const shipNameInfo = dedupedShipNames.unique.join(" / ");
     const removedDuplicateCount = dedupedShipNames.duplicates.length;
     const previousWorkLog = adminWorkLogs[dStr] || {};
@@ -8013,10 +8119,12 @@ function saveWorkLog(){
     // 선박 3~4척(트리플·쿼드오더) 작업일 때만 입력되는 임금 3·임금 4
     const w3 = parseFloat(document.getElementById('logWage3')?.value) || 0; 
     const w4 = parseFloat(document.getElementById('logWage4')?.value) || 0; 
-    const coworkersInfo = document.getElementById('logCoworkers').value.trim(); 
+    const coworkersInfo = isLeaveDay ? "" : document.getElementById('logCoworkers').value.trim(); 
     // 과거에 같은 선박을 다시 전송해 쌓인 자동 임금 요약도 저장 시 한 번 더 정리합니다.
     const memoInput = document.getElementById('logMemo');
-    const memoCleanup = dedupeWorklogCalculatedWageMemo(memoInput?.value, dedupedShipNames.unique);
+    const memoCleanup = isLeaveDay
+        ? { memo: String(memoInput?.value || "").trim(), removedCount: 0 }
+        : dedupeWorklogCalculatedWageMemo(memoInput?.value, dedupedShipNames.unique);
     if (memoInput) memoInput.value = memoCleanup.memo;
     const memo = memoCleanup.memo;
     const file = document.getElementById('logImageInput').files[0]; 
@@ -8039,6 +8147,7 @@ function saveWorkLog(){
         const logData = { 
             date: dStr, 
             workerId: currentWorkerId, 
+            dayType: dayType,
             shipName: shipNameInfo, 
             wage1: w1, 
             wage2: w2, 
@@ -8061,7 +8170,12 @@ function saveWorkLog(){
                 memoCleanup.removedCount > 0 && `중복 작업내역 ${memoCleanup.removedCount}건 정리`
             ].filter(Boolean);
             // Firestore 기록 성공 뒤에만 날짜를 포함한 완료 알림을 띄워, 최초 저장 여부를 분명히 알립니다.
-            showToast(`✅ ${dStr} 근무일지가 저장되었습니다.${cleanupNotices.length ? ` (${cleanupNotices.join(' · ')})` : ''}`);
+            if (isLeaveDay) {
+                const leaveLabel = (typeof getWorkLogDayTypeMeta === "function") ? getWorkLogDayTypeMeta(dayType).label : "휴무";
+                showToast(`✅ ${dStr} ${leaveLabel} 기록이 저장되었습니다.`);
+            } else {
+                showToast(`✅ ${dStr} 근무일지가 저장되었습니다.${cleanupNotices.length ? ` (${cleanupNotices.join(' · ')})` : ''}`);
+            }
             
             // 데이터 즉시 갱신 (달력·근무시간 통계가 이 맵을 그대로 다시 그립니다).
             adminWorkLogs[dStr] = logData;
@@ -8116,7 +8230,7 @@ function loginSuccess(name) { currentWorkerId = name; localStorage.setItem('myWo
 function closeLoginModal(){ document.getElementById('loginModal').style.display = 'none'; }
 function updateUserBar() { document.getElementById('userProfileBar').style.display = currentWorkerId ? 'flex' : 'none'; if(currentWorkerId) document.getElementById('currentUserDisplay').innerText = `👤 ${currentWorkerId}`; }
 function logoutWorker() { if(confirm("로그아웃하시겠습니까?")) { if(typeof stopNotifications === 'function') stopNotifications(); clearWorkerSessionToken(); currentWorkerId = null; localStorage.removeItem('myWorkerId'); updateUserBar(); renderCalendar(currentDate.getFullYear(), currentDate.getMonth()); document.getElementById('dailyLogForm').classList.add('hidden'); } }
-function deleteWorkLog(){ if(!currentWorkerId) return; if(!confirm("정말 삭제하시겠습니까?")) return; const dStr = document.getElementById('dailyLogForm').getAttribute('data-date'); db.collection('work_logs').doc(`${currentWorkerId}_${dStr}`).update(softDeletePayload()).then(()=>{ showToast("삭제되었습니다."); document.getElementById('logShipName').value=''; document.getElementById('logWage1').value=''; document.getElementById('logWage2').value=''; const delWage3 = document.getElementById('logWage3'); if (delWage3) delWage3.value=''; const delWage4 = document.getElementById('logWage4'); if (delWage4) delWage4.value=''; if (typeof syncWorklogWageSlotVisibility === 'function') syncWorklogWageSlotVisibility(0); document.getElementById('logCoworkers').value=''; document.getElementById('logMemo').value=''; autoGrowWorkLogMemo(document.getElementById('logMemo')); document.getElementById('logImageInput').value = ''; const imgPreview = document.getElementById('logImagePreview'); if(imgPreview) { imgPreview.src = ''; imgPreview.style.display = 'none'; } renderCalendar(currentDate.getFullYear(), currentDate.getMonth()); }).catch(err => alert("삭제 실패: " + err.message)); }
+function deleteWorkLog(){ if(!currentWorkerId) return; if(!confirm("정말 삭제하시겠습니까?")) return; const dStr = document.getElementById('dailyLogForm').getAttribute('data-date'); db.collection('work_logs').doc(`${currentWorkerId}_${dStr}`).update(softDeletePayload()).then(()=>{ showToast("삭제되었습니다."); document.getElementById('logShipName').value=''; document.getElementById('logWage1').value=''; document.getElementById('logWage2').value=''; const delWage3 = document.getElementById('logWage3'); if (delWage3) delWage3.value=''; const delWage4 = document.getElementById('logWage4'); if (delWage4) delWage4.value=''; if (typeof syncWorklogWageSlotVisibility === 'function') syncWorklogWageSlotVisibility(0); document.getElementById('logCoworkers').value=''; document.getElementById('logMemo').value=''; autoGrowWorkLogMemo(document.getElementById('logMemo')); document.getElementById('logImageInput').value = ''; const imgPreview = document.getElementById('logImagePreview'); if(imgPreview) { imgPreview.src = ''; imgPreview.style.display = 'none'; } if (typeof resetWorkLogDayTypeUI === 'function') resetWorkLogDayTypeUI(); renderCalendar(currentDate.getFullYear(), currentDate.getMonth()); }).catch(err => alert("삭제 실패: " + err.message)); }
 /* 근무일지 입력 폼 초기화: 임금계산기 초기화(resetWageForm)와 같은 역할.
    저장된 기록은 건드리지 않고, 선택한 날짜 폼의 입력 내용(배 이름·임금·근무자·작업 내용·사진)만 비운다. */
 function resetWorkLogForm() {
@@ -8139,6 +8253,7 @@ function resetWorkLogForm() {
     if (imgPreview) { imgPreview.src = ''; imgPreview.style.display = 'none'; }
     if (typeof autoGrowWorkLogMemo === 'function') autoGrowWorkLogMemo(document.getElementById('logMemo'));
     if (typeof syncCoworkerSelectionUI === 'function') syncCoworkerSelectionUI();
+    if (typeof resetWorkLogDayTypeUI === 'function') resetWorkLogDayTypeUI();
     if (typeof updateWorklogDoubleOrderStatus === 'function') updateWorklogDoubleOrderStatus();
     showToast("🔄 근무일지 입력 내용이 초기화되었습니다. 저장된 기록은 날짜를 다시 누르면 불러올 수 있습니다.");
 }

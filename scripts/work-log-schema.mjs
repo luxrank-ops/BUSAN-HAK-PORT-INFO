@@ -25,6 +25,7 @@
 export const WORK_LOG_WRITE_FIELDS = [
   'date',
   'workerId',
+  'dayType', // 2027-01-02: work(기본·기존 기록 없음) | annual | half_am | half_pm | off
   'shipName',
   'wage1',
   'wage2',

@@ -5817,3 +5817,28 @@ body.dark-mode .nan-work-float .rain-float-cta:hover { color: var(--orange-200);
 .ext-fallback-btn.ghost { background: transparent; color: var(--text-sub); border-color: transparent; }
 .ext-fallback-btn:active { transform: scale(0.98); }
 .ext-fallback-hint { margin-top: var(--sp-14); font-size: var(--fs-3); color: var(--text-sub); line-height: var(--lh-2); }
+
+/* ── 근무일지 구분(근무 · 연차 · 반차 · 휴무) 선택과 달력·월간 배지 (2027-01-02) ── */
+.worklog-daytype-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-6); margin: 0 0 var(--sp-10); }
+.worklog-daytype-btn { border: 1.5px solid var(--n-250); border-radius: var(--radius-lg); background: var(--n-000); color: var(--text-sub); font-size: clamp(0.74rem, 2.7vw, 0.86rem); font-weight: var(--fw-extrabold); padding: var(--sp-8) var(--sp-4); line-height: var(--lh-5); cursor: pointer; white-space: nowrap; touch-action: manipulation; }
+.worklog-daytype-btn.is-wide { grid-column: span 2; }
+.worklog-daytype-btn.is-half { grid-column: span 3; }
+.worklog-daytype-btn.is-active[data-daytype="work"] { background: var(--primary); border-color: var(--primary); color: var(--n-000); }
+.worklog-daytype-btn.is-active[data-daytype="annual"] { background: var(--emerald-600); border-color: var(--emerald-600); color: var(--n-000); }
+.worklog-daytype-btn.is-active[data-daytype="off"] { background: var(--amber-500); border-color: var(--amber-500); color: var(--n-1000); }
+.worklog-daytype-btn.is-active[data-daytype="half_am"], .worklog-daytype-btn.is-active[data-daytype="half_pm"] { background: var(--blue-600); border-color: var(--blue-600); color: var(--n-000); }
+.cal-day.is-leave-day { border-style: dashed; }
+.cal-day.is-leave-day.is-leave-annual { border-color: var(--emerald-600); background: rgba(5, 150, 105, 0.12); }
+.cal-day.is-leave-day.is-leave-half { border-color: var(--blue-600); background: rgba(37, 99, 235, 0.1); }
+.cal-day.is-leave-day.is-leave-off { border-color: var(--amber-500); background: rgba(245, 158, 11, 0.14); }
+.cal-leave-tag { font-size: clamp(0.56rem, 2.2vw, 0.68rem); font-weight: var(--fw-black); border-radius: var(--radius-xs); padding: 1px 3px; margin-top: 2px; line-height: var(--lh-3); width: 96%; text-align: center; white-space: normal; word-break: keep-all; overflow: hidden; }
+.cal-leave-tag.is-annual { color: var(--emerald-700); background: rgba(5, 150, 105, 0.18); }
+.cal-leave-tag.is-half { color: var(--blue-700); background: rgba(37, 99, 235, 0.16); }
+.cal-leave-tag.is-off { color: var(--amber-700); background: rgba(245, 158, 11, 0.2); }
+.leave-stat-row { grid-column: 1 / -1; display: flex; justify-content: center; gap: var(--sp-6); flex-wrap: wrap; }
+.leave-stat-chip { display: inline-flex; align-items: center; gap: var(--sp-3); border-radius: var(--radius-md); padding: var(--sp-4) var(--sp-8); font-size: var(--fs-5); font-weight: var(--fw-extrabold); border: 1px solid transparent; }
+.leave-stat-chip.is-annual { background: rgba(5, 150, 105, 0.1); border-color: rgba(5, 150, 105, 0.35); color: var(--emerald-700); }
+.leave-stat-chip.is-off { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.4); color: var(--amber-700); }
+body.dark-mode .worklog-daytype-btn { background: var(--n-800); border-color: var(--n-600); }
+body.dark-mode .leave-stat-chip.is-annual { color: var(--emerald-300); }
+body.dark-mode .leave-stat-chip.is-off { color: var(--amber-300); }

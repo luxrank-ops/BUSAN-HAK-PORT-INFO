@@ -39,12 +39,12 @@
     <link rel="icon" href="./favicon.ico">
     <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
     <link rel="manifest" href="./manifest.json">
-    <link rel="stylesheet" href="./css/app.css?v=2027.140">
-    <link rel="stylesheet" href="./css/event-ship.css?v=2027.140">
+    <link rel="stylesheet" href="./css/app.css?v=2027.141">
+    <link rel="stylesheet" href="./css/event-ship.css?v=2027.141">
     <link rel="apple-touch-icon" href="./icon-192.png">
-<script src="./js/notifications.js?v=2027.140"></script>
+<script src="./js/notifications.js?v=2027.141"></script>
 <!-- 🚫 옛 주소(vercel.app) 서비스 종료 게이트 — 2026-12-01 00:00 KST. 본문 파싱 전에 판정합니다. -->
-<script src="./js/legacy-cutover.js?v=2027.140"></script></head>
+<script src="./js/legacy-cutover.js?v=2027.141"></script></head>
 <body data-app-view="legacy">
 <!-- 🚫 옛 주소 서비스 종료 안내 (2026-12-01 00:00 KST ~) — 이 주소로는 앱을 쓰지 않고 정중한 안내만 보여 줍니다.
      신 주소 URL·링크·닫기 버튼은 넣지 않습니다(사용자 지시 2026-11-30). 표시 여부는 js/legacy-cutover.js 가 켭니다. -->
@@ -529,6 +529,14 @@
                 <button class="action-btn" style="background:#10b981; margin-top:20px; margin-bottom:10px;" onclick="downloadWorkLogsExcel()">📊 한 달 기록 엑셀 저장 (CSV)</button>
                 <div id="dailyLogForm" class="hidden" style="margin-top:20px; padding:15px; background:rgba(0,0,0,0.03); border-radius:12px; border:1px solid var(--border);">
                     <h4 id="selectedDateText" style="margin:0 0 10px 0; color:var(--primary); text-align:center; font-size:1.15rem; font-weight:900;"></h4>
+<div id="worklogDayTypeRow" class="worklog-daytype-row" role="group" aria-label="근무 구분">
+<button type="button" class="worklog-daytype-btn is-wide is-active" data-daytype="work" onclick="selectWorkLogDayType('work')">근무</button>
+<button type="button" class="worklog-daytype-btn is-wide" data-daytype="annual" onclick="selectWorkLogDayType('annual')">🌴 연차</button>
+<button type="button" class="worklog-daytype-btn is-wide" data-daytype="off" onclick="selectWorkLogDayType('off')">🏖️ 휴무</button>
+<button type="button" class="worklog-daytype-btn is-half" data-daytype="half_am" onclick="selectWorkLogDayType('half_am')">⛅ 반차(오전)</button>
+<button type="button" class="worklog-daytype-btn is-half" data-daytype="half_pm" onclick="selectWorkLogDayType('half_pm')">🌤 반차(오후)</button>
+</div>
+<div id="worklogWorkFields">
                     <div class="wage-row" style="margin-bottom:4px;">
                         <label for="logShipName">배 이름</label>
                         <input type="text"
@@ -612,6 +620,7 @@
                             <div id="coworkerRosterGrid" class="coworker-roster-grid"></div>
                         </div>
                     </div>
+</div>
                     <textarea id="logMemo" class="input-field textarea-field" placeholder="작업 내용..." oninput="autoGrowWorkLogMemo(this)"></textarea>
                     <label style="font-size:0.9rem; font-weight:800; display:block; margin-top:10px; margin-bottom:4px;">📷 현장 사진</label>
                     <input type="file" id="logImageInput" class="input-field" accept="image/*" onchange="previewLogImage(this)">
@@ -626,6 +635,7 @@
                     <div style="background:rgba(10,27,63,0.04); padding:8px 4px; border-radius:8px; border:1px solid var(--border);"><div style="font-size:0.72rem; color:var(--text-sub); font-weight:800;">출근 일수</div><div id="monthlyWorkDays" style="font-size:1rem; font-weight:900; color:var(--primary); margin-top:2px;">0일</div></div>
                     <div style="background:rgba(59,130,246,0.06); padding:8px 4px; border-radius:8px; border:1px solid var(--border);"><div style="font-size:0.72rem; color:var(--text-sub); font-weight:800;">일평균 수입</div><div id="monthlyAvgPay" style="font-size:1rem; font-weight:900; color:#2563eb; margin-top:2px;">0원</div></div>
                     <div style="background:rgba(16,185,129,0.08); padding:8px 4px; border-radius:8px; border:1px solid var(--border);"><div style="font-size:0.72rem; color:var(--text-sub); font-weight:800;">임금 1~4 분할</div><div id="monthlySplitPay" style="font-size:0.78rem; font-weight:900; color:#047857; margin-top:4px;">0 / 0</div></div>
+                    <div id="monthlyLeaveSummary" class="leave-stat-row"><span class="leave-stat-chip is-annual">🌴 연차 <b id="monthlyAnnualDays">0일</b></span><span class="leave-stat-chip is-off">🏖️ 휴무 <b id="monthlyOffDays">0일</b></span></div>
                 </div>
                 <div id="monthlyTotalDisplay" style="text-align:center; margin-top:10px; font-weight:900; color:var(--primary); font-size:1.25rem; background:rgba(10,27,63,0.03); padding:12px; border-radius:10px; border:1.5px solid var(--primary);">이번 달 총액: 0원</div>
                 <div id="d3ChartLockBanner" onclick="openWorkLogPinModal()" style="cursor:pointer; margin-top:12px; background:linear-gradient(135deg, #eff6ff, #dcfce7); border:1.5px solid #60a5fa; border-radius:10px; padding:10px 10px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:nowrap;">
@@ -2354,24 +2364,24 @@
 </div>
 
 <!-- ❤️ 게시판 좋아요 공통 모듈 (app.js 가 렌더링할 때 window.BoardLikesCore 를 씁니다 · 먼저 로드해야 합니다) -->
-<script src="./js/board-likes.js?v=2027.140"></script>
-<script src="./js/app.js?v=2027.140"></script>
-<script src="./js/roster-engine.js?v=2027.140"></script>
+<script src="./js/board-likes.js?v=2027.141"></script>
+<script src="./js/app.js?v=2027.141"></script>
+<script src="./js/roster-engine.js?v=2027.141"></script>
   
     <!-- [여기서부터 복사] 조장 근무일 비밀번호 검증 스크립트 -->
 <!-- [추가할 보안 및 실행 스크립트] -->
-<script src="./js/leader-access.js?v=2027.140"></script>
+<script src="./js/leader-access.js?v=2027.141"></script>
   <!-- [프로덕션 수준] 파이어베이스 'ships' 컬렉션 전체 데이터 조회 및 검색 모듈 -->
-<script src="./js/ships-board.js?v=2027.140"></script>
+<script src="./js/ships-board.js?v=2027.141"></script>
 
-<script src="./js/tab-views.js?v=2027.140"></script>
-<script src="./js/terminal-as.js?v=2027.140"></script>
-<script src="./js/want-board.js?v=2027.140"></script>
-<script src="./js/domain-migration.js?v=2027.140"></script>
-<script src="./js/overlay-guard.js?v=2027.140"></script>
-<script src="./js/rain-float.js?v=2027.140"></script>
-<script src="./js/nan-work-alert.js?v=2027.140"></script>
-<script src="./js/event-ship.js?v=2027.140"></script>
+<script src="./js/tab-views.js?v=2027.141"></script>
+<script src="./js/terminal-as.js?v=2027.141"></script>
+<script src="./js/want-board.js?v=2027.141"></script>
+<script src="./js/domain-migration.js?v=2027.141"></script>
+<script src="./js/overlay-guard.js?v=2027.141"></script>
+<script src="./js/rain-float.js?v=2027.141"></script>
+<script src="./js/nan-work-alert.js?v=2027.141"></script>
+<script src="./js/event-ship.js?v=2027.141"></script>
 </body>
 </html>
 
